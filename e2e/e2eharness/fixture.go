@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/control"
 	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
@@ -26,6 +27,13 @@ import (
 // database; the characters and world handles connect on first use, so a
 // server without those databases still runs every test that does not read
 // them.
+//
+// Test-control port (package fixture/control). When E2E_CONTROL_ADDR is set,
+// the State and Spawns stores use the control backend there (token
+// E2E_CONTROL_TOKEN) instead of E2E_CHAR_DSN and E2E_WORLD_DSN. Accounts stay
+// SQL on E2E_AUTH_DSN unless that variable is set to the empty string; then
+// they use the control backend too. Fixture.Kind is "sql", "control" or
+// "mixed".
 
 // fixtureDriver is the database/sql driver of harness-opened stores. Tests
 // swap it for a scripted driver.
@@ -51,11 +59,33 @@ func FixtureConfig() sqlstore.Config {
 	}
 }
 
-// NewFixture returns a Fixture for FixtureConfig whose handles are closed when
-// t (and its subtests) finish. No connection is made here.
+// ControlConfig returns the test-control port configuration
+// (E2E_CONTROL_ADDR, E2E_CONTROL_TOKEN). An empty Addr means no control port.
+func ControlConfig() control.Config {
+	return control.Config{Addr: os.Getenv("E2E_CONTROL_ADDR"), Token: os.Getenv("E2E_CONTROL_TOKEN")}
+}
+
+// openFixture builds the Fixture of FixtureConfig and ControlConfig without
+// any I/O.
+func openFixture() *fixture.Fixture {
+	cfg := FixtureConfig()
+	ccfg := ControlConfig()
+	if ccfg.Addr == "" {
+		return sqlstore.Open(cfg)
+	}
+	cl := control.New(ccfg)
+	if auth := sqlstore.NewConn(cfg.Driver, cfg.AuthDSN); auth.Configured() {
+		return fixture.New("mixed", sqlstore.NewAccounts(auth), cl, cl)
+	}
+	return fixture.New(control.Kind, cl, cl, cl)
+}
+
+// NewFixture returns a Fixture for FixtureConfig and ControlConfig whose
+// handles and connections are closed when t (and its subtests) finish. No
+// connection is made here.
 func NewFixture(t testing.TB) *fixture.Fixture {
 	t.Helper()
-	fx := sqlstore.Open(FixtureConfig())
+	fx := openFixture()
 	t.Cleanup(func() { _ = fx.Close() })
 	return fx
 }
@@ -64,11 +94,11 @@ func NewFixture(t testing.TB) *fixture.Fixture {
 func storeHint(store string) string {
 	switch store {
 	case fixture.StoreAccounts:
-		return "set E2E_AUTH_DSN"
+		return "set E2E_AUTH_DSN, or set E2E_CONTROL_ADDR with E2E_AUTH_DSN empty"
 	case fixture.StoreState:
-		return "set E2E_CHAR_DSN, or skip this test with the sql tag"
+		return "set E2E_CHAR_DSN or E2E_CONTROL_ADDR, or skip this test with the sql tag"
 	case fixture.StoreSpawns:
-		return "set E2E_WORLD_DSN, or skip this test with the sql tag"
+		return "set E2E_WORLD_DSN or E2E_CONTROL_ADDR, or skip this test with the sql tag"
 	}
 	return "configure it"
 }
@@ -111,12 +141,17 @@ func lazyHandle(store any) *sql.DB {
 	return sqlstore.StoreConn(store).Handle()
 }
 
-// openScenarioStores builds the scenario fixture on t, connects the accounts
-// store, and returns the legacy handles: authDB (connected) and charDB
-// (lazy; nil if the state store is not configured).
+// openScenarioStores builds the scenario fixture on t and returns it with the
+// legacy handles: authDB and charDB. An SQL accounts store is connected here
+// (a missing auth database fails the test at once); authDB is nil when the
+// accounts store is the control backend, which dials on first use. charDB is
+// lazy, and nil unless the state store is SQL.
 func openScenarioStores(t *testing.T) (fx *fixture.Fixture, authDB, charDB *sql.DB) {
 	t.Helper()
 	fx = NewFixture(t)
+	if fx.Configured(fixture.StoreAccounts) && sqlstore.StoreConn(fx.Accounts) == nil {
+		return fx, nil, lazyHandle(fx.State)
+	}
 	authDB, err := accountsDB(context.Background(), fx)
 	if err != nil {
 		failStore(t, fixture.StoreAccounts, "auth db", err)
@@ -124,22 +159,66 @@ func openScenarioStores(t *testing.T) (fx *fixture.Fixture, authDB, charDB *sql.
 	return fx, authDB, lazyHandle(fx.State)
 }
 
+// ensureAccounts creates or reuses each identity's account and grants GM
+// level 3, through Fx.Accounts.
+func ensureAccounts(t *testing.T, fx *fixture.Fixture, idents []BotIdent) {
+	t.Helper()
+	acc := fx.AccountsStore()
+	for _, id := range idents {
+		ctx, cancel := opCtx()
+		_, err := acc.EnsureAccount(ctx, id.Account, DefaultPassword)
+		if err == nil {
+			err = acc.SetGMLevel(ctx, id.Account, 3)
+		}
+		cancel()
+		if err != nil {
+			failStore(t, fixture.StoreAccounts, "ensure account "+id.Account, err)
+		}
+	}
+}
+
 // fallbackFxMu guards the lazily built Fx of bots constructed without one.
 var fallbackFxMu sync.Mutex
 
 // fixtureOf returns b.Fx. A bot built by hand (no Fx) gets one on first use:
-// it borrows b.AuthDB and b.CharDB and owns a lazily opened world handle.
-// Nothing closes that world handle; its idle connections time out.
+//   - Accounts: b.AuthDB, borrowed; else the control backend when accounts
+//     are configured on it; else not configured.
+//   - State: b.CharDB, borrowed; else the control backend if configured;
+//     else not configured.
+//   - Spawns: the control backend if configured, else a lazily opened world
+//     handle.
+//
+// Nothing closes what it opens; idle SQL connections time out.
 func (b *ScenarioBot) fixtureOf() *fixture.Fixture {
 	if b == nil {
 		return nil
 	}
 	fallbackFxMu.Lock()
 	defer fallbackFxMu.Unlock()
-	if b.Fx == nil {
-		cfg := FixtureConfig()
-		b.Fx = sqlstore.Assemble(sqlstore.Borrow(b.AuthDB), sqlstore.Borrow(b.CharDB), sqlstore.NewConn(cfg.Driver, cfg.WorldDSN))
+	if b.Fx != nil {
+		return b.Fx
 	}
+	cfg, ccfg := FixtureConfig(), ControlConfig()
+	if ccfg.Addr == "" {
+		b.Fx = sqlstore.Assemble(sqlstore.Borrow(b.AuthDB), sqlstore.Borrow(b.CharDB), sqlstore.NewConn(cfg.Driver, cfg.WorldDSN))
+		return b.Fx
+	}
+	cl := control.New(ccfg)
+	var (
+		acc fixture.Accounts
+		st  fixture.State = cl
+	)
+	kind := control.Kind
+	switch {
+	case b.AuthDB != nil:
+		acc, kind = sqlstore.NewAccounts(sqlstore.Borrow(b.AuthDB)), "mixed"
+	case cfg.AuthDSN == "":
+		acc = cl
+	}
+	if b.CharDB != nil {
+		st, kind = sqlstore.NewState(sqlstore.Borrow(b.CharDB)), "mixed"
+	}
+	b.Fx = fixture.New(kind, acc, st, cl)
 	return b.Fx
 }
 

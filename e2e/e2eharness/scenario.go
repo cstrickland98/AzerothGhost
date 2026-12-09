@@ -253,7 +253,7 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 	// Only the accounts store connects here. The characters and world handles
 	// connect on first use and are closed with the scenario (t), not with the
 	// subtest that first used them.
-	fx, authDB, charDB := openScenarioStores(t)
+	fx, authDB, charDB := openScenarioStores(t) // authDB, charDB: nil unless SQL
 	idents := make([]BotIdent, len(specs))
 	// Build unique idents then stamp race/class from specs.
 	base := MakeBotIdents(opt.Prefix, len(specs))
@@ -273,7 +273,7 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 	if opt.OwnAccounts {
 		accountIDs = createOwnedAccounts(t, fx, idents)
 	} else {
-		EnsureBotAccounts(t, authDB, idents)
+		ensureAccounts(t, fx, idents)
 	}
 	sessions := LoginBots(t, idents)
 

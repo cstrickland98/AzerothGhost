@@ -146,11 +146,17 @@ func UniqueGuildName(prefix string) string {
 
 // OpenTestDBs connects the auth DB (or fails the test) and returns it with the
 // characters DB handle. The characters handle connects on first use, so a
-// server without acore_characters passes here; it is nil when E2E_CHAR_DSN
-// is set to "" (state store off). Both are closed via t.Cleanup.
+// server without acore_characters passes here; it is nil when the state
+// store is not SQL (E2E_CHAR_DSN set to "", or E2E_CONTROL_ADDR set). Both
+// are closed via t.Cleanup. The accounts store must be SQL: with accounts on
+// the control backend this fails with Preconditionf (oracle-only).
 func OpenTestDBs(t *testing.T) (authDB, charDB *sql.DB) {
 	t.Helper()
-	_, authDB, charDB = openScenarioStores(t)
+	fx, authDB, charDB := openScenarioStores(t)
+	if authDB == nil {
+		failStore(t, fixture.StoreAccounts, "auth db",
+			fmt.Errorf("%w: accounts store is %s, not sql", fixture.ErrUnsupported, fx.Kind))
+	}
 	return authDB, charDB
 }
 
@@ -161,10 +167,10 @@ func OpenTestDBs(t *testing.T) (authDB, charDB *sql.DB) {
 // SetupGuildLeaderKeepAlive + explicit Close of returned sessions.
 func SetupGuildLeader(t *testing.T, accountPrefix string) (leader *Session, setup GuildSetup, charDB *sql.DB) {
 	t.Helper()
-	fx, authDB, charDB := openScenarioStores(t)
+	fx, _, charDB := openScenarioStores(t)
 	n := 1 + MinPetitionSigns
 	idents := MakeBotIdents(accountPrefix, n)
-	EnsureBotAccounts(t, authDB, idents)
+	ensureAccounts(t, fx, idents)
 	sessions := LoginAllianceBots(t, idents)
 	ClearGuildState(t, fx, sessions)
 	guildName := UniqueGuildName(accountPrefix)

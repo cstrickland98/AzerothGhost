@@ -22,7 +22,8 @@ func fakeStores(t *testing.T) (auth, chars, world *fakesql.Script) {
 	oldDriver, oldA, oldC, oldW := fixtureDriver, AuthDSN, CharDSN, WorldDSN
 	fixtureDriver, AuthDSN, CharDSN, WorldDSN = fakesql.Driver, authDSN, charDSN, worldDSN
 	t.Cleanup(func() { fixtureDriver, AuthDSN, CharDSN, WorldDSN = oldDriver, oldA, oldC, oldW })
-	// Make sure no outer environment switches a store off.
+	// Make sure no outer environment switches a store off or to a control port.
+	t.Setenv("E2E_CONTROL_ADDR", "")
 	t.Setenv("E2E_AUTH_DSN", authDSN)
 	t.Setenv("E2E_CHAR_DSN", charDSN)
 	t.Setenv("E2E_WORLD_DSN", worldDSN)

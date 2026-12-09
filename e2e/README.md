@@ -76,6 +76,13 @@ go test -tags=e2e ./e2e/local -run 'TestGuild' -count=1 -v -timeout 20m
 | `E2E_AUTH_DSN`  | `acore:acore@tcp(127.0.0.1:3306)/acore_auth`                   |
 | `E2E_CHAR_DSN`  | `acore:acore@tcp(127.0.0.1:3306)/acore_characters`             |
 | `E2E_WORLD_DSN` | `acore:acore@tcp(127.0.0.1:3306)/acore_world`                  |
+| `E2E_CONTROL_ADDR`  | unset (no test-control port)                               |
+| `E2E_CONTROL_TOKEN` | unset                                                      |
+
+With `E2E_CONTROL_ADDR` set, the State and Spawns stores use the server's
+test-control port there instead of the characters and world databases
+(`e2e/fixture/control/PROTOCOL.md`). Accounts stay on `E2E_AUTH_DSN` unless it
+is set to the empty string; then they use the control port too.
 
 `NewScenario` and `OpenTestDBs` connect only to the auth DB. The characters and
 world handles connect on first use, and are closed when the scenario's test ends.
