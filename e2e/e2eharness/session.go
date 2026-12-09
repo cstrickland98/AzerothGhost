@@ -279,7 +279,10 @@ func (s *Session) SetLogf(logf func(format string, args ...interface{})) {
 func (s *Session) installPacketWaiters() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.signCh = make(chan *client.PetitionSignResults, 8)
+	// The charter owner also gets SMSG_PETITION_SIGN_RESULTS for every
+	// signature, and nobody waits for those copies: the buffer must hold a
+	// full charter's worth (MinPetitionSigns) or the last one is dropped.
+	s.signCh = make(chan *client.PetitionSignResults, 2*MinPetitionSigns)
 	s.showCh = make(chan *client.PetitionShowSignatures, 4)
 	s.turnCh = make(chan uint32, 4)
 	s.bankCh = make(chan *client.GuildBankList, 8)
