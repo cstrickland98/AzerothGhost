@@ -160,6 +160,13 @@ const (
 	SmsgQuestgiverRequestItems  uint16 = 0x018B
 	SmsgQuestgiverOfferReward   uint16 = 0x018D
 	SmsgQuestupdateComplete     uint16 = 0x01A8
+	// CMSG_QUERY_QUESTS_COMPLETED (no payload) -> SMSG_QUERY_QUESTS_COMPLETED_RESPONSE
+	// (AC WorldSession::HandleQueryQuestsCompleted).
+	CmsgQueryQuestsCompleted         uint16 = 0x0500
+	SmsgQueryQuestsCompletedResponse uint16 = 0x0501
+
+	// Achievement opcodes
+	SmsgAchievementEarned uint16 = 0x0468
 
 	// Group opcodes
 	CmsgGroupInvite        uint16 = 0x006E

@@ -225,4 +225,7 @@ var opcodeNames = map[uint16]string{
 	SmsgInstanceReset:                   "SMSG_INSTANCE_RESET",
 	SmsgInstanceResetFailed:             "SMSG_INSTANCE_RESET_FAILED",
 	SmsgResetFailedNotify:               "SMSG_RESET_FAILED_NOTIFY",
+	CmsgQueryQuestsCompleted:            "CMSG_QUERY_QUESTS_COMPLETED",
+	SmsgQueryQuestsCompletedResponse:    "SMSG_QUERY_QUESTS_COMPLETED_RESPONSE",
+	SmsgAchievementEarned:               "SMSG_ACHIEVEMENT_EARNED",
 }
