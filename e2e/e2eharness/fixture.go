@@ -125,20 +125,27 @@ func failStore(t *testing.T, store, what string, err error) {
 // with E2E_SKIP_TAGS=sql. Such a test also calls RequireSQL.
 const TagSQL = "sql"
 
-// RequireSQL fails the test with Preconditionf ("oracle-only") unless the
-// bot's characters database is reachable as SQL (bot.CharDB is set, which
-// NewScenario does when the state store is SQL). It only checks the
-// configuration; a database that is down fails later with HarnessFailf.
+// RequireSQL guards an oracle-only test: it passes when the bot's characters
+// database is reachable as SQL (bot.CharDB is set, which NewScenario does
+// when the state store is SQL). Otherwise, as in section 4.2 of the fixture
+// design: a state store that is switched off fails with HarnessFailf; a
+// state store of another kind (the control port) fails with Preconditionf
+// ("oracle-only"). It only checks the configuration; a database that is down
+// fails later with HarnessFailf.
 func RequireSQL(t *testing.T, b *ScenarioBot) {
 	t.Helper()
-	if b == nil || b.CharDB == nil {
-		kind := "none"
-		if b != nil {
-			kind = b.fixtureOf().Kind
-		}
-		Preconditionf(t, "oracle-only: this test reads the characters database (tag %q), but the fixture is %s; filter it with E2E_SKIP_TAGS=%s",
-			TagSQL, kind, TagSQL)
+	if b == nil {
+		HarnessFailf(t, "RequireSQL: nil bot")
 	}
+	if b.CharDB != nil {
+		return
+	}
+	fx := b.fixtureOf()
+	if !fx.Configured(fixture.StoreState) {
+		failStore(t, fixture.StoreState, "oracle-only test (tag "+TagSQL+")", fixture.NotConfiguredError(fixture.StoreState))
+	}
+	Preconditionf(t, "oracle-only: this test reads the characters database (tag %q), but the state store is %s; filter it with E2E_SKIP_TAGS=%s",
+		TagSQL, fx.Kind, TagSQL)
 }
 
 // accountsDB returns the pinged auth handle of fx.

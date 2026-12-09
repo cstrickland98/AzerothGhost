@@ -183,23 +183,20 @@ func SetupGuildLeader(t *testing.T, accountPrefix string) (leader *Session, setu
 }
 
 // SetupGuildLeaderKeepAlive is like SetupGuildLeader but does not register
-// t.Cleanup on sessions or DBs, and closes signers after turn-in (leader stays up).
-// Caller must Close the returned leader and DBs (e.g. from TestMain).
+// t.Cleanup on sessions or stores, and closes signers after turn-in (leader
+// stays up). Caller must Close the returned leader and the non-nil DB handles
+// (e.g. from TestMain). authDB and charDB are the SQL handles of the
+// accounts and state stores, nil when a store is not SQL (E2E_CONTROL_ADDR);
+// a control connection stays open until the process exits.
 func SetupGuildLeaderKeepAlive(t *testing.T, accountPrefix string) (leader *Session, setup GuildSetup, authDB, charDB *sql.DB) {
 	t.Helper()
-	var err error
-	authDB, err = OpenAuthDB()
-	if err != nil {
-		failStore(t, fixture.StoreAccounts, "auth db", err)
-	}
-	// Lazy: connects on first use (nil when the state store is off).
-	cfg := FixtureConfig()
-	charDB = sqlstore.NewConn(cfg.Driver, cfg.CharDSN).Handle()
+	fx := openFixture() // not t-scoped: it lives as long as the leader
+	authDB, charDB = lazyHandle(fx.Accounts), lazyHandle(fx.State)
 	n := 1 + MinPetitionSigns
 	idents := MakeBotIdents(accountPrefix, n)
-	EnsureBotAccounts(t, authDB, idents)
+	ensureAccounts(t, fx, idents)
 	sessions := LoginAllianceBotsNoCleanup(t, idents)
-	CleanupSessionsGuildState(t, charDB, sessions)
+	ClearGuildState(t, fx, sessions)
 	guildName := UniqueGuildName(accountPrefix)
 	setup = CreateGuildViaCharter(t, sessions[0], sessions[1:], charDB, guildName, MinPetitionSigns)
 	for _, s := range sessions[1:] {

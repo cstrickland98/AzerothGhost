@@ -2,6 +2,9 @@ package e2eharness
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/azerothcore/AzerothGhost/e2e/fixture"
@@ -116,6 +119,34 @@ func TestRequireSQL(t *testing.T) {
 	withControl(t)
 	if _, _, charDB := openScenarioStores(t); charDB != nil {
 		t.Fatal("control state store must not yield a characters handle")
+	}
+}
+
+// TestRequireSQLFails runs RequireSQL in a child process (it ends the test
+// with Fatalf) for a switched-off state store (harness failure) and a
+// control state store (precondition, oracle-only).
+func TestRequireSQLFails(t *testing.T) {
+	if mode := os.Getenv("E2E_REQUIRESQL_CHILD"); mode != "" {
+		fakeStores(t)
+		if mode == "off" {
+			t.Setenv("E2E_CHAR_DSN", "")
+		} else {
+			withControl(t)
+		}
+		fx, _, charDB := openScenarioStores(t)
+		RequireSQL(t, &ScenarioBot{CharDB: charDB, Fx: fx})
+		return
+	}
+	for mode, want := range map[string]string{
+		"off":     e2eFailPrefix + "harness: oracle-only test (tag sql): needs the state store",
+		"control": e2eFailPrefix + "precondition: oracle-only: this test reads the characters database (tag \"sql\"), but the state store is mixed",
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRequireSQLFails$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "E2E_REQUIRESQL_CHILD="+mode)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), want) {
+			t.Fatalf("%s: err=%v, output lacks %q:\n%s", mode, err, want, out)
+		}
 	}
 }
 

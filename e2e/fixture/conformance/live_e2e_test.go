@@ -3,8 +3,10 @@
 package conformance_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/azerothcore/AzerothGhost/e2e/e2eharness"
 	"github.com/azerothcore/AzerothGhost/e2e/fixture"
@@ -52,8 +54,23 @@ func (c *liveChar) Logout(t *testing.T) { c.b.Logout(t) }
 func (c *liveChar) Login(t *testing.T)  { c.b.Login(t) }
 
 func (c *liveChar) SpawnCreature(t *testing.T, entry uint32) {
-	// If the check fails before it deletes the spawn, remove it here.
-	t.Cleanup(func() { c.b.DespawnNearbyEntry(t, entry, 40) })
+	// If the check fails before it deletes the spawn, remove what this
+	// command added (and only that) here.
+	snap := c.b.SnapshotSpawns(t, fixture.Creature, entry)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		after, err := c.b.Fx.SpawnsStore().QuerySpawns(ctx, snap.Query)
+		cancel()
+		if err != nil {
+			t.Logf("spawn cleanup: %v", err)
+			return
+		}
+		for _, sp := range after {
+			if !snap.IDs[sp.ID] {
+				c.b.DespawnCreatureSpawn(t, sp.ID)
+			}
+		}
+	})
 	c.b.GM(t, fmt.Sprintf(".npc add %d", entry))
 }
 
