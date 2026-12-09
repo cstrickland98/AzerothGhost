@@ -3934,28 +3934,29 @@ func (w *WorldClient) handleCastFailed(data []byte) {
 	w.invokeSpellCastResultHooks(spellID, false, reason)
 }
 
+// handleSpellCooldown processes SMSG_SPELL_COOLDOWN (0x134). Layout
+// (AzerothCore Unit::BuildCooldownPacket, Unit.cpp:18107-18126; also
+// Spell.cpp:5234-5238): caster guid (u64), flags (u8, SpellCooldownFlags,
+// Unit.h:681-687), then (spellId u32, cooldown ms u32) pairs until the end.
+// Only the character's own cooldowns are kept (pets use the same packet).
 func (w *WorldClient) handleSpellCooldown(data []byte) {
-	if len(data) < 12 {
+	const header = 8 + 1 // guid, flags
+	if len(data) < header {
 		return
 	}
-	r := bytes.NewReader(data)
-	var guid uint64
-	binary.Read(r, binary.LittleEndian, &guid)
-
+	guid := binary.LittleEndian.Uint64(data[0:8])
 	if guid != w.charGUID {
 		return
 	}
-
+	// data[8] is the flags byte (GCD / event cooldowns); the pairs follow it.
+	now := time.Now()
 	w.cooldownsMu.Lock()
-	for r.Len() >= 8 {
-		var spellID uint32
-		var cdTime uint32
-		binary.Read(r, binary.LittleEndian, &spellID)
-		binary.Read(r, binary.LittleEndian, &cdTime)
-
+	for p := data[header:]; len(p) >= 8; p = p[8:] {
+		spellID := binary.LittleEndian.Uint32(p[0:4])
+		cdTime := binary.LittleEndian.Uint32(p[4:8])
 		w.cooldowns[spellID] = &SpellCooldown{
 			SpellID:   spellID,
-			ExpiresAt: time.Now().Add(time.Duration(cdTime) * time.Millisecond),
+			ExpiresAt: now.Add(time.Duration(cdTime) * time.Millisecond),
 		}
 	}
 	w.cooldownsMu.Unlock()
