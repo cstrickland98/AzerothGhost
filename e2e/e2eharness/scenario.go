@@ -40,11 +40,11 @@ const (
 // Spell / item / quest constants referenced by AC-issue scenario tests.
 const (
 	// Spells
-	SpellCharge               = 100   // Charge (warrior)
-	SpellIntercept            = 20252 // Intercept
+	SpellCharge          = 100   // Charge (warrior)
+	SpellIntercept       = 20252 // Intercept
 	SpellBattleStance    = 2457
-	SpellDefensiveStance = 71   // Defensive Stance (warrior tank form)
-	SpellTaunt           = 355  // Taunt — 3.3.5a requires Defensive Stance (not Battle)
+	SpellDefensiveStance = 71  // Defensive Stance (warrior tank form)
+	SpellTaunt           = 355 // Taunt — 3.3.5a requires Defensive Stance (not Battle)
 
 	SpellSweepingStrikes      = 12328
 	SpellExecute              = 5308
@@ -166,6 +166,9 @@ type ScenarioBot struct {
 	// Fx is the scenario's fixture (accounts, saved state, spawns). NewScenario
 	// sets it; bots built by hand may leave it nil.
 	Fx *fixture.Fixture
+	// AccountID is the bot's account when NewScenario created it
+	// (ScenarioOpts.OwnAccounts); 0 otherwise.
+	AccountID fixture.AccountID
 }
 
 // BotSpec describes one bot inside a heterogeneous multi-bot scenario.
@@ -205,11 +208,17 @@ type ScenarioOpts struct {
 	CombatReadyFull bool
 	// StartPad, when non-nil, teleports every bot there after setup.
 	StartPad *Position3
+	// OwnAccounts creates a new account per bot (Accounts.CreateAccount: never
+	// an existing one) and deletes it, with its characters, when the test ends
+	// (DeleteOwnedAccount). Needs the accounts and state stores. Default:
+	// accounts are ensured (created or reused) and left in place.
+	OwnAccounts bool
 }
 
 // NewScenario connects the accounts store, creates accounts, logs bots in, and
 // applies setup. The other stores open lazily (see FixtureConfig). Sessions
-// and the fixture are closed via t.Cleanup.
+// and the fixture are closed via t.Cleanup; with opt.OwnAccounts the accounts
+// are deleted too.
 func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 	t.Helper()
 	if opt.Prefix == "" {
@@ -260,7 +269,12 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 		idents[i].Race = r
 		idents[i].Class = c
 	}
-	EnsureBotAccounts(t, authDB, idents)
+	var accountIDs []fixture.AccountID
+	if opt.OwnAccounts {
+		accountIDs = createOwnedAccounts(t, fx, idents)
+	} else {
+		EnsureBotAccounts(t, authDB, idents)
+	}
 	sessions := LoginBots(t, idents)
 
 	bots := make([]*ScenarioBot, len(sessions))
@@ -277,6 +291,9 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 			Ident:   id,
 			Role:    sp.Role,
 			Fx:      fx,
+		}
+		if accountIDs != nil {
+			bots[i].AccountID = accountIDs[i]
 		}
 		if enableGM {
 			EnableGM(t, s.World)
