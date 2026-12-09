@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/client"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // 3.3.5a race / class IDs used by character create.
@@ -162,6 +164,9 @@ type ScenarioBot struct {
 	WorldDB *sql.DB // optional; opened on demand for spawn-id cleanup
 	Ident   BotIdent
 	Role    string // optional label from BotSpec.Role
+	// Fx is the scenario's fixture (accounts, saved state, spawns). NewScenario
+	// sets it; bots built by hand may leave it nil.
+	Fx *fixture.Fixture
 }
 
 // BotSpec describes one bot inside a heterogeneous multi-bot scenario.
@@ -237,6 +242,10 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 	}
 
 	authDB, charDB := OpenTestDBs(t)
+	// The fixture borrows the two handles and owns a lazily opened world handle
+	// (no I/O until used); it is closed with the scenario.
+	fx := sqlstore.Assemble(sqlstore.Borrow(authDB), sqlstore.Borrow(charDB), sqlstore.NewConn("", WorldDSN))
+	t.Cleanup(func() { _ = fx.Close() })
 	idents := make([]BotIdent, len(specs))
 	// Build unique idents then stamp race/class from specs.
 	base := MakeBotIdents(opt.Prefix, len(specs))
@@ -268,6 +277,7 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 			CharDB:  charDB,
 			Ident:   id,
 			Role:    sp.Role,
+			Fx:      fx,
 		}
 		if enableGM {
 			EnableGM(t, s.World)

@@ -1,31 +1,32 @@
 package e2eharness
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // QuestStatus returns character_queststatus.status for guid+quest, or
 // (0, false) if no row (quest never taken / wiped).
 //
 // Call SaveCharacter first for online players so the worldserver flushes.
+//
+// Deprecated: use Fixture.State.LoadCharacter with FacetQuests (ScenarioBot.Fx).
 func QuestStatus(db *sql.DB, charGUID uint64, questID uint32) (status uint8, ok bool, err error) {
-	err = db.QueryRow(
-		`SELECT status FROM character_queststatus WHERE guid=? AND quest=?`,
-		charGUID, questID,
-	).Scan(&status)
-	if err == sql.ErrNoRows {
-		return 0, false, nil
+	if db == nil {
+		return 0, false, fixture.NotConfiguredError(fixture.StoreState)
 	}
-	if err != nil {
-		return 0, false, err
-	}
-	return status, true, nil
+	return sqlstore.QuestStatus(context.Background(), db, charGUID, questID)
 }
 
 // MustQuestStatus fails the test on SQL error.
+//
+// Deprecated: takes a *sql.DB; use the ScenarioBot quest helpers.
 func MustQuestStatus(t *testing.T, db *sql.DB, charGUID uint64, questID uint32) (status uint8, ok bool) {
 	t.Helper()
 	status, ok, err := QuestStatus(db, charGUID, questID)
@@ -37,6 +38,8 @@ func MustQuestStatus(t *testing.T, db *sql.DB, charGUID uint64, questID uint32) 
 
 // WaitQuestStatus polls DB until status matches want.
 // Prefer AssertQuestStatusEqual after SaveCharacter for one-shot checks.
+//
+// Deprecated: takes a *sql.DB; use the ScenarioBot quest helpers.
 func WaitQuestStatus(t *testing.T, db *sql.DB, charGUID uint64, questID uint32, want uint8, timeout time.Duration) uint8 {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -58,6 +61,8 @@ func WaitQuestStatus(t *testing.T, db *sql.DB, charGUID uint64, questID uint32, 
 }
 
 // AssertQuestStatusEqual saves and asserts quest status.
+//
+// Deprecated: takes a *sql.DB; use ScenarioBot.AssertQuestStatus.
 func AssertQuestStatusEqual(t *testing.T, db *sql.DB, sess *Session, questID uint32, want uint8) {
 	t.Helper()
 	SaveCharacter(t, sess.World)

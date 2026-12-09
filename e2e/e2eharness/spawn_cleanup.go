@@ -1,10 +1,14 @@
 package e2eharness
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // Game object / creature entries that e2e has been known to litter.
@@ -22,123 +26,79 @@ const (
 )
 
 // LatestCreatureSpawnNear returns the highest creature.guid for entry near (x,y) on map.
+//
+// Deprecated: use Fixture.Spawns.QuerySpawns (ScenarioBot.Fx).
 func LatestCreatureSpawnNear(db *sql.DB, entry uint32, mapID uint32, x, y, radius float32) (spawnID uint32, ok bool, err error) {
-	if db == nil {
-		return 0, false, fmt.Errorf("world db nil")
-	}
 	if radius <= 0 {
 		radius = 25
 	}
-	err = db.QueryRow(`
-		SELECT guid FROM creature
-		WHERE id=? AND map=?
-		  AND position_x BETWEEN ? AND ?
-		  AND position_y BETWEEN ? AND ?
-		ORDER BY guid DESC LIMIT 1`,
-		entry, mapID,
-		x-radius, x+radius,
-		y-radius, y+radius,
-	).Scan(&spawnID)
-	if err == sql.ErrNoRows {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return spawnID, true, nil
+	return latestSpawnNear(db, fixture.Creature, entry, mapID, x, y, radius)
 }
 
 // LatestGameObjectSpawnNear returns the highest gameobject.guid for entry near (x,y) on map.
+//
+// Deprecated: use Fixture.Spawns.QuerySpawns (ScenarioBot.Fx).
 func LatestGameObjectSpawnNear(db *sql.DB, entry uint32, mapID uint32, x, y, radius float32) (spawnID uint32, ok bool, err error) {
-	if db == nil {
-		return 0, false, fmt.Errorf("world db nil")
-	}
 	if radius <= 0 {
 		radius = 25
 	}
-	err = db.QueryRow(`
-		SELECT guid FROM gameobject
-		WHERE id=? AND map=?
-		  AND position_x BETWEEN ? AND ?
-		  AND position_y BETWEEN ? AND ?
-		ORDER BY guid DESC LIMIT 1`,
-		entry, mapID,
-		x-radius, x+radius,
-		y-radius, y+radius,
-	).Scan(&spawnID)
-	if err == sql.ErrNoRows {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	return spawnID, true, nil
+	return latestSpawnNear(db, fixture.GameObject, entry, mapID, x, y, radius)
 }
 
 // ListCreatureSpawnsNear returns all creature.guid for entry near (x,y) on map.
+//
+// Deprecated: use Fixture.Spawns.QuerySpawns (ScenarioBot.Fx).
 func ListCreatureSpawnsNear(db *sql.DB, entry uint32, mapID uint32, x, y, radius float32) ([]uint32, error) {
-	if db == nil {
-		return nil, fmt.Errorf("world db nil")
-	}
 	if radius <= 0 {
 		radius = 100
 	}
-	rows, err := db.Query(`
-		SELECT guid FROM creature
-		WHERE id=? AND map=?
-		  AND position_x BETWEEN ? AND ?
-		  AND position_y BETWEEN ? AND ?
-		ORDER BY guid`,
-		entry, mapID,
-		x-radius, x+radius,
-		y-radius, y+radius,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []uint32
-	for rows.Next() {
-		var g uint32
-		if err := rows.Scan(&g); err != nil {
-			return out, err
-		}
-		out = append(out, g)
-	}
-	return out, rows.Err()
+	return listSpawnsNear(db, fixture.Creature, entry, mapID, x, y, radius)
 }
 
 // ListGameObjectSpawnsNear returns all gameobject.guid for entry near (x,y) on map.
+//
+// Deprecated: use Fixture.Spawns.QuerySpawns (ScenarioBot.Fx).
 func ListGameObjectSpawnsNear(db *sql.DB, entry uint32, mapID uint32, x, y, radius float32) ([]uint32, error) {
-	if db == nil {
-		return nil, fmt.Errorf("world db nil")
-	}
 	if radius <= 0 {
 		radius = 100
 	}
-	rows, err := db.Query(`
-		SELECT guid FROM gameobject
-		WHERE id=? AND map=?
-		  AND position_x BETWEEN ? AND ?
-		  AND position_y BETWEEN ? AND ?
-		ORDER BY guid`,
-		entry, mapID,
-		x-radius, x+radius,
-		y-radius, y+radius,
-	)
-	if err != nil {
-		return nil, err
+	return listSpawnsNear(db, fixture.GameObject, entry, mapID, x, y, radius)
+}
+
+// spawnNearQuery is the SpawnQuery of the *SpawnNear helpers: entry on map
+// within a square of half-width radius around (x,y).
+func spawnNearQuery(kind fixture.SpawnKind, entry, mapID uint32, x, y, radius float32) fixture.SpawnQuery {
+	return fixture.SpawnQuery{
+		Kind: kind, Map: mapID, Entry: entry,
+		MinX: x - radius, MaxX: x + radius,
+		MinY: y - radius, MaxY: y + radius,
 	}
-	defer rows.Close()
+}
+
+func listSpawnsNear(db *sql.DB, kind fixture.SpawnKind, entry, mapID uint32, x, y, radius float32) ([]uint32, error) {
+	if db == nil {
+		return nil, fmt.Errorf("world db nil")
+	}
+	if entry == 0 { // no spawn has entry 0; SpawnQuery would read 0 as "any"
+		return nil, nil
+	}
+	spawns, err := sqlstore.QuerySpawns(context.Background(), db, spawnNearQuery(kind, entry, mapID, x, y, radius))
 	var out []uint32
-	for rows.Next() {
-		var g uint32
-		if err := rows.Scan(&g); err != nil {
-			return out, err
-		}
-		out = append(out, g)
+	for _, sp := range spawns {
+		out = append(out, sp.ID)
 	}
-	return out, rows.Err()
+	return out, err
+}
+
+func latestSpawnNear(db *sql.DB, kind fixture.SpawnKind, entry, mapID uint32, x, y, radius float32) (uint32, bool, error) {
+	ids, err := listSpawnsNear(db, kind, entry, mapID, x, y, radius)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(ids) == 0 {
+		return 0, false, nil
+	}
+	return ids[len(ids)-1], true, nil
 }
 
 // withWorldDB opens world DB for one call when b has none cached.
@@ -162,20 +122,18 @@ func (b *ScenarioBot) withWorldDB(t *testing.T) *sql.DB {
 
 // sqlDeleteCreatureSpawn removes the row from acore_world.creature (sync, survives logout).
 func sqlDeleteCreatureSpawn(db *sql.DB, spawnID uint32) error {
-	if db == nil || spawnID == 0 {
+	if db == nil {
 		return nil
 	}
-	_, err := db.Exec(`DELETE FROM creature WHERE guid=?`, spawnID)
-	return err
+	return sqlstore.DeleteSpawn(context.Background(), db, fixture.Creature, spawnID)
 }
 
 // sqlDeleteGameObjectSpawn removes the row from acore_world.gameobject.
 func sqlDeleteGameObjectSpawn(db *sql.DB, spawnID uint32) error {
-	if db == nil || spawnID == 0 {
+	if db == nil {
 		return nil
 	}
-	_, err := db.Exec(`DELETE FROM gameobject WHERE guid=?`, spawnID)
-	return err
+	return sqlstore.DeleteSpawn(context.Background(), db, fixture.GameObject, spawnID)
 }
 
 // canSendGM is true only when the world socket is still open. SessionAlive alone

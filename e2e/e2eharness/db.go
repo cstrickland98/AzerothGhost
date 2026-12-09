@@ -1,10 +1,13 @@
 package e2eharness
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // OpenAuthDB opens the auth database (acore_auth).
@@ -48,72 +51,54 @@ func OpenWorldDB() (*sql.DB, error) {
 }
 
 // EnsureAccount creates or updates an account with the given password (SRP6).
+//
+// Deprecated: use Fixture.Accounts.EnsureAccount (ScenarioBot.Fx). This
+// wrapper runs the same statements through fixture/sqlstore.
 func EnsureAccount(db *sql.DB, username, password string) error {
-	u := strings.ToUpper(username)
-	p := strings.ToUpper(password)
-	salt, verifier := ComputeSRP6(u, p)
-	var id int
-	err := db.QueryRow(`SELECT id FROM account WHERE username=?`, u).Scan(&id)
-	if err == sql.ErrNoRows {
-		_, err = db.Exec(`INSERT INTO account (username, salt, verifier, expansion) VALUES (?,?,?,2)`, u, salt, verifier)
-		return err
+	if db == nil {
+		return fixture.NotConfiguredError(fixture.StoreAccounts)
 	}
-	if err != nil {
-		return err
-	}
-	_, err = db.Exec(`UPDATE account SET salt=?, verifier=? WHERE username=?`, salt, verifier, u)
+	_, err := sqlstore.EnsureAccount(context.Background(), db, username, password)
 	return err
 }
 
 // SetGM sets GM level for an account on all realms (RealmID=-1).
+//
+// Deprecated: use Fixture.Accounts.SetGMLevel (ScenarioBot.Fx). This wrapper
+// runs the same statements through fixture/sqlstore.
 func SetGM(db *sql.DB, username string, level int) error {
-	u := strings.ToUpper(username)
-	var id int
-	if err := db.QueryRow(`SELECT id FROM account WHERE username=?`, u).Scan(&id); err != nil {
-		return err
+	if db == nil {
+		return fixture.NotConfiguredError(fixture.StoreAccounts)
 	}
-	_, err := db.Exec(
-		`INSERT INTO account_access (id, gmlevel, RealmID) VALUES (?,?, -1)
-		 ON DUPLICATE KEY UPDATE gmlevel=VALUES(gmlevel)`,
-		id, level,
-	)
-	return err
+	return sqlstore.SetGM(context.Background(), db, username, level)
 }
 
 // CleanupPlayer removes guild membership and petition rows for a character guid.
+//
+// Deprecated: use Fixture.State.ClearGuildState (ScenarioBot.Fx).
 func CleanupPlayer(db *sql.DB, guid uint64) error {
-	if _, err := db.Exec(`DELETE FROM guild_member WHERE guid=?`, guid); err != nil {
-		return err
+	if db == nil {
+		return fixture.NotConfiguredError(fixture.StoreState)
 	}
-	if _, err := db.Exec(`DELETE ps FROM petition_sign ps WHERE ps.playerguid=? OR ps.ownerguid=?`, guid, guid); err != nil {
-		return err
-	}
-	if _, err := db.Exec(`DELETE FROM petition WHERE ownerguid=?`, guid); err != nil {
-		return err
-	}
-	return nil
+	return sqlstore.CleanupPlayer(context.Background(), db, guid)
 }
 
-// CleanupGuildIfEmpty deletes guild rows when the guild has no members left
-// (and always removes bank state for the guild if leader matches).
+// CleanupGuildForLeader deletes the guild led by leaderGUID with its bank,
+// ranks, logs and members. Errors are ignored.
+//
+// Deprecated: use Fixture.State.ClearGuildState (ScenarioBot.Fx).
 func CleanupGuildForLeader(db *sql.DB, leaderGUID uint64) {
-	var guildID uint32
-	if err := db.QueryRow(`SELECT guildid FROM guild WHERE leaderguid=?`, leaderGUID).Scan(&guildID); err != nil {
+	if db == nil {
 		return
 	}
-	_, _ = db.Exec(`DELETE FROM guild_bank_item WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_bank_right WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_bank_tab WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_bank_eventlog WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_eventlog WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_member_withdraw WHERE guid IN (SELECT guid FROM guild_member WHERE guildid=?)`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_member WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild_rank WHERE guildid=?`, guildID)
-	_, _ = db.Exec(`DELETE FROM guild WHERE guildid=?`, guildID)
+	_ = sqlstore.CleanupGuildForLeader(context.Background(), db, leaderGUID)
 }
 
 // SeedGuildCharter inserts a guild charter item + petition row for ownerGUID.
 // The owner must be offline (or re-login after seed) so worldserver loads the item.
+//
+// Deprecated: no test uses it; SQL-only (AzerothCore schema). Obtain items
+// through GM `.additem` and the protocol instead.
 func SeedGuildCharter(db *sql.DB, ownerGUID uint64, guildName string) (itemLow uint32, petitionID uint32, err error) {
 	// Ensure world will not treat the character as still online and overwrite inventory.
 	_, _ = db.Exec(`UPDATE characters SET online=0 WHERE guid=?`, ownerGUID)
@@ -198,6 +183,8 @@ func SeedGuildCharter(db *sql.DB, ownerGUID uint64, guildName string) (itemLow u
 
 // SeedStackableItem places a tradable stackable item into the first free backpack slot.
 // Character should be offline (or re-login after seed).
+//
+// Deprecated: no test uses it; SQL-only (AzerothCore schema).
 func SeedStackableItem(db *sql.DB, ownerGUID uint64, itemEntry, count uint32) (itemLow uint32, bag uint32, slot uint8, err error) {
 	var maxItem uint32
 	if err = db.QueryRow(`SELECT IFNULL(MAX(guid),0) FROM item_instance`).Scan(&maxItem); err != nil {
@@ -259,6 +246,8 @@ func ItemGUID(low uint32) uint64 {
 }
 
 // CountGuildBankItems returns number of rows in guild_bank_item for guild/tab (tab < 0 = all).
+//
+// Deprecated: no test uses it; SQL-only (AzerothCore schema).
 func CountGuildBankItems(db *sql.DB, guildID uint32, tab int) (int, error) {
 	var n int
 	var err error
@@ -271,6 +260,8 @@ func CountGuildBankItems(db *sql.DB, guildID uint32, tab int) (int, error) {
 }
 
 // GuildBankMoney returns guild.BankMoney for guildID.
+//
+// Deprecated: no test uses it; SQL-only (AzerothCore schema).
 func GuildBankMoney(db *sql.DB, guildID uint32) (uint64, error) {
 	var m uint64
 	err := db.QueryRow(`SELECT BankMoney FROM guild WHERE guildid=?`, guildID).Scan(&m)
@@ -278,6 +269,8 @@ func GuildBankMoney(db *sql.DB, guildID uint32) (uint64, error) {
 }
 
 // CountGuildBankTabs returns purchased tab count.
+//
+// Deprecated: no test uses it; SQL-only (AzerothCore schema).
 func CountGuildBankTabs(db *sql.DB, guildID uint32) (int, error) {
 	var n int
 	err := db.QueryRow(`SELECT COUNT(*) FROM guild_bank_tab WHERE guildid=?`, guildID).Scan(&n)

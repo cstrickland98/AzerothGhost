@@ -1,11 +1,14 @@
 package e2eharness
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/client"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // --- money / inventory (protocol + CharDB) ---
@@ -255,27 +258,23 @@ func WaitUnitEquipped(t *testing.T, w *client.WorldClient, guid uint64, entry ui
 }
 
 // CharacterMoney reads characters.money for guid.
+//
+// Deprecated: use Fixture.State.LoadCharacter with FacetMoney (ScenarioBot.Fx).
 func CharacterMoney(db *sql.DB, guid uint64) (uint32, error) {
-	var m uint32
-	err := db.QueryRow(`SELECT money FROM characters WHERE guid=?`, guid).Scan(&m)
-	return m, err
+	if db == nil {
+		return 0, fixture.NotConfiguredError(fixture.StoreState)
+	}
+	return sqlstore.CharacterMoney(context.Background(), db, guid)
 }
 
 // CharacterInventoryCount sums item_instance.count for entry in character_inventory.
+//
+// Deprecated: use Fixture.State.LoadCharacter with FacetInventory (ScenarioBot.Fx).
 func CharacterInventoryCount(db *sql.DB, guid uint64, entry uint32) (int, error) {
-	var n sql.NullInt64
-	err := db.QueryRow(`
-		SELECT COALESCE(SUM(ii.count), 0)
-		FROM character_inventory ci
-		INNER JOIN item_instance ii ON ii.guid = ci.item
-		WHERE ci.guid=? AND ii.itemEntry=?`, guid, entry).Scan(&n)
-	if err != nil {
-		return 0, err
+	if db == nil {
+		return 0, fixture.NotConfiguredError(fixture.StoreState)
 	}
-	if !n.Valid {
-		return 0, nil
-	}
-	return int(n.Int64), nil
+	return sqlstore.CharacterInventoryCount(context.Background(), db, guid, entry)
 }
 
 // --- power / channel / casting-ish ---
