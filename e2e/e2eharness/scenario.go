@@ -10,7 +10,6 @@ import (
 
 	"github.com/azerothcore/AzerothGhost/client"
 	"github.com/azerothcore/AzerothGhost/e2e/fixture"
-	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // 3.3.5a race / class IDs used by character create.
@@ -208,8 +207,9 @@ type ScenarioOpts struct {
 	StartPad *Position3
 }
 
-// NewScenario opens DBs, creates accounts, logs bots in, and applies setup.
-// Sessions and DBs are closed via t.Cleanup.
+// NewScenario connects the accounts store, creates accounts, logs bots in, and
+// applies setup. The other stores open lazily (see FixtureConfig). Sessions
+// and the fixture are closed via t.Cleanup.
 func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 	t.Helper()
 	if opt.Prefix == "" {
@@ -241,11 +241,10 @@ func NewScenario(t *testing.T, opt ScenarioOpts) []*ScenarioBot {
 		}
 	}
 
-	authDB, charDB := OpenTestDBs(t)
-	// The fixture borrows the two handles and owns a lazily opened world handle
-	// (no I/O until used); it is closed with the scenario.
-	fx := sqlstore.Assemble(sqlstore.Borrow(authDB), sqlstore.Borrow(charDB), sqlstore.NewConn("", WorldDSN))
-	t.Cleanup(func() { _ = fx.Close() })
+	// Only the accounts store connects here. The characters and world handles
+	// connect on first use and are closed with the scenario (t), not with the
+	// subtest that first used them.
+	fx, authDB, charDB := openScenarioStores(t)
 	idents := make([]BotIdent, len(specs))
 	// Build unique idents then stamp race/class from specs.
 	base := MakeBotIdents(opt.Prefix, len(specs))

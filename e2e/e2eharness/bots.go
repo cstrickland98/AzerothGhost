@@ -6,6 +6,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
 // MaxParallelLogins caps concurrent bot logins to avoid authserver/world thrash.
@@ -92,8 +95,12 @@ func LoginAllianceBotsNoCleanup(t *testing.T, idents []BotIdent) []*Session {
 }
 
 // CleanupSessionsGuildState clears guild/petition leftovers for every session.
+// A nil charDB (state store not configured) fails the test with HarnessFailf.
 func CleanupSessionsGuildState(t *testing.T, charDB *sql.DB, sessions []*Session) {
 	t.Helper()
+	if charDB == nil {
+		failStore(t, fixture.StoreState, "guild cleanup", fixture.NotConfiguredError(fixture.StoreState))
+	}
 	for _, s := range sessions {
 		CleanupGuildForLeader(charDB, s.GUID)
 		if err := CleanupPlayer(charDB, s.GUID); err != nil {
@@ -116,20 +123,13 @@ func UniqueGuildName(prefix string) string {
 	return fmt.Sprintf("%s%d%02d", prefix, time.Now().UnixNano()%1_000_000_000, seq%100)
 }
 
-// OpenTestDBs opens auth + character DBs or fails the test.
+// OpenTestDBs connects the auth DB (or fails the test) and returns it with the
+// characters DB handle. The characters handle connects on first use, so a
+// server without acore_characters passes here; it is nil when E2E_CHAR_DSN
+// is set to "" (state store off). Both are closed via t.Cleanup.
 func OpenTestDBs(t *testing.T) (authDB, charDB *sql.DB) {
 	t.Helper()
-	var err error
-	authDB, err = OpenAuthDB()
-	if err != nil {
-		t.Fatalf("auth db: %v", err)
-	}
-	t.Cleanup(func() { _ = authDB.Close() })
-	charDB, err = OpenCharDB()
-	if err != nil {
-		t.Fatalf("char db: %v", err)
-	}
-	t.Cleanup(func() { _ = charDB.Close() })
+	_, authDB, charDB = openScenarioStores(t)
 	return authDB, charDB
 }
 
@@ -163,13 +163,11 @@ func SetupGuildLeaderKeepAlive(t *testing.T, accountPrefix string) (leader *Sess
 	var err error
 	authDB, err = OpenAuthDB()
 	if err != nil {
-		t.Fatalf("auth db: %v", err)
+		failStore(t, fixture.StoreAccounts, "auth db", err)
 	}
-	charDB, err = OpenCharDB()
-	if err != nil {
-		_ = authDB.Close()
-		t.Fatalf("char db: %v", err)
-	}
+	// Lazy: connects on first use (nil when the state store is off).
+	cfg := FixtureConfig()
+	charDB = sqlstore.NewConn(cfg.Driver, cfg.CharDSN).Handle()
 	n := 1 + MinPetitionSigns
 	idents := MakeBotIdents(accountPrefix, n)
 	EnsureBotAccounts(t, authDB, idents)

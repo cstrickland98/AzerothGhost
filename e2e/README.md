@@ -77,6 +77,15 @@ go test -tags=e2e ./e2e/local -run 'TestGuild' -count=1 -v -timeout 20m
 | `E2E_CHAR_DSN`  | `acore:acore@tcp(127.0.0.1:3306)/acore_characters`             |
 | `E2E_WORLD_DSN` | `acore:acore@tcp(127.0.0.1:3306)/acore_world`                  |
 
+`NewScenario` and `OpenTestDBs` connect only to the auth DB. The characters and
+world handles connect on first use, and are closed when the scenario's test ends.
+To switch a store off, set its DSN variable to the empty string: an unset
+variable keeps the default. A helper that needs a store that is off fails with
+`HarnessFailf` and does not panic. The spawn helpers are the exception: they
+still degrade. They log, return no spawn id, and clean up only through the live
+GM commands. The store interfaces are in `e2e/fixture`, and the SQL backend is in
+`e2e/fixture/sqlstore`.
+
 ## Layout
 
 | Path | Role |

@@ -101,21 +101,18 @@ func latestSpawnNear(db *sql.DB, kind fixture.SpawnKind, entry, mapID uint32, x,
 	return ids[len(ids)-1], true, nil
 }
 
-// withWorldDB opens world DB for one call when b has none cached.
-// Uses WorldDSN (E2E_WORLD_DSN). Failures are logged — callers must not assume spawn-id cleanup ran.
+// withWorldDB returns the world handle for spawn-id capture and cleanup (see
+// worldDB): b.WorldDB if set, else the scenario fixture's handle, which is
+// closed with the scenario, not with the calling subtest. Uses WorldDSN
+// (E2E_WORLD_DSN). Failures, a missing store included, are logged and return
+// nil — spawn helpers then degrade (no spawn id, live-only cleanup); callers
+// must not assume spawn-id cleanup ran.
 func (b *ScenarioBot) withWorldDB(t *testing.T) *sql.DB {
 	t.Helper()
-	if b != nil && b.WorldDB != nil {
-		return b.WorldDB
-	}
-	db, err := OpenWorldDB()
+	db, err := b.worldDB(context.Background())
 	if err != nil {
 		t.Logf("OpenWorldDB (%s): %v — spawn SQL cleanup DISABLED", WorldDSN, err)
 		return nil
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if b != nil {
-		b.WorldDB = db
 	}
 	return db
 }

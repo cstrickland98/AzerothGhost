@@ -10,9 +10,18 @@ import (
 	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
-// OpenAuthDB opens the auth database (acore_auth).
+// OpenAuthDB opens and pings the auth database (acore_auth). It returns an
+// error wrapping fixture.ErrNotConfigured when E2E_AUTH_DSN is set to "".
 func OpenAuthDB() (*sql.DB, error) {
-	db, err := sql.Open("mysql", AuthDSN)
+	return openPinged(storeDSN("E2E_AUTH_DSN", AuthDSN), fixture.StoreAccounts)
+}
+
+// openPinged opens dsn and pings it; dsn == "" means the store is off.
+func openPinged(dsn, store string) (*sql.DB, error) {
+	if dsn == "" {
+		return nil, fixture.NotConfiguredError(store)
+	}
+	db, err := sql.Open(fixtureDriver, dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -23,31 +32,19 @@ func OpenAuthDB() (*sql.DB, error) {
 	return db, nil
 }
 
-// OpenCharDB opens the characters database (acore_characters).
+// OpenCharDB opens and pings the characters database (acore_characters). It
+// returns an error wrapping fixture.ErrNotConfigured when E2E_CHAR_DSN is set
+// to "".
 func OpenCharDB() (*sql.DB, error) {
-	db, err := sql.Open("mysql", CharDSN)
-	if err != nil {
-		return nil, err
-	}
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return openPinged(storeDSN("E2E_CHAR_DSN", CharDSN), fixture.StoreState)
 }
 
-// OpenWorldDB opens the world database (acore_world) — used for spawn-id cleanup
-// of persistent `.npc add` / `.gobject add` residue.
+// OpenWorldDB opens and pings the world database (acore_world) — used for
+// spawn-id cleanup of persistent `.npc add` / `.gobject add` residue. It
+// returns an error wrapping fixture.ErrNotConfigured when E2E_WORLD_DSN is set
+// to "".
 func OpenWorldDB() (*sql.DB, error) {
-	db, err := sql.Open("mysql", WorldDSN)
-	if err != nil {
-		return nil, err
-	}
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return openPinged(storeDSN("E2E_WORLD_DSN", WorldDSN), fixture.StoreSpawns)
 }
 
 // EnsureAccount creates or updates an account with the given password (SRP6).

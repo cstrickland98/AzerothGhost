@@ -568,23 +568,24 @@ func (b *ScenarioBot) LearnAll(t *testing.T) {
 // Bare `.quest add` is async; under pad thrash a following Save can miss the row.
 func (b *ScenarioBot) AddQuest(t *testing.T, questID uint32) {
 	t.Helper()
+	db := b.charDB(t)
 	MustGM(t, b.World, ".gm on")
 	AddQuest(t, b.World, questID)
 	// Flush then poll — worldserver applies chat commands on the next tick.
 	SaveCharacter(t, b.World)
-	WaitQuestStatus(t, b.CharDB, b.GUID, questID, QuestStatusIncomplete, 10*time.Second)
+	WaitQuestStatus(t, db, b.GUID, questID, QuestStatusIncomplete, 10*time.Second)
 }
 
 // AssertQuestStatus saves and asserts character_queststatus.
 func (b *ScenarioBot) AssertQuestStatus(t *testing.T, questID uint32, want uint8) {
 	t.Helper()
-	AssertQuestStatusEqual(t, b.CharDB, b.Session, questID, want)
+	AssertQuestStatusEqual(t, b.charDB(t), b.Session, questID, want)
 }
 
 // QuestStatus returns current DB quest status (call Save first for online chars).
 func (b *ScenarioBot) QuestStatus(t *testing.T, questID uint32) (status uint8, ok bool) {
 	t.Helper()
-	return MustQuestStatus(t, b.CharDB, b.GUID, questID)
+	return MustQuestStatus(t, b.charDB(t), b.GUID, questID)
 }
 
 // Save forces a character DB flush.

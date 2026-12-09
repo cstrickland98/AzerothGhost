@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/client"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
 )
 
 // objectEntryFromGUID extracts the 24-bit entry field from a map-specific
@@ -253,6 +254,9 @@ func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName stri
 // This is identity resolution only (ITEM_PUSH has no item ObjectGuid).
 func resolvePetitionIdentity(t *testing.T, charDB *sql.DB, ownerGUID uint64, guildName string, timeout time.Duration) (itemLow, petitionID uint32) {
 	t.Helper()
+	if charDB == nil {
+		failStore(t, fixture.StoreState, "petition identity", fixture.NotConfiguredError(fixture.StoreState))
+	}
 	itemLow, petitionID = tryResolvePetitionIdentity(charDB, ownerGUID, guildName, timeout)
 	if itemLow == 0 {
 		t.Fatalf("petition identity not found after buy (owner=%d name=%s)", ownerGUID, guildName)

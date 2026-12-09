@@ -22,12 +22,13 @@ func (b *ScenarioBot) PlayerMoney() uint32 {
 // Polls CharDB briefly — `.save` is async and a single immediate SELECT often races to 0.
 func (b *ScenarioBot) MoneyAfterSave(t *testing.T) uint32 {
 	t.Helper()
+	db := b.charDB(t)
 	b.Save(t)
 	deadline := time.Now().Add(3 * time.Second)
 	var last uint32
 	var lastErr error
 	for time.Now().Before(deadline) {
-		m, err := CharacterMoney(b.CharDB, b.GUID)
+		m, err := CharacterMoney(db, b.GUID)
 		if err != nil {
 			lastErr = err
 			time.Sleep(100 * time.Millisecond)
@@ -49,6 +50,7 @@ func (b *ScenarioBot) MoneyAfterSave(t *testing.T) uint32 {
 // Verifies CharDB (not only live coinage) — `.modify money` + `.save` can lag under thrash.
 func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 	t.Helper()
+	db := b.charDB(t)
 	// modify money requires a selected player; keep GM mode so chat commands are reliable.
 	MustGM(t, b.World, ".gm on")
 	if guid := b.World.CharGUID(); guid != 0 {
@@ -68,7 +70,7 @@ func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 		b.Save(t)
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
-			m, err := CharacterMoney(b.CharDB, b.GUID)
+			m, err := CharacterMoney(db, b.GUID)
 			if err == nil && m >= copper {
 				return
 			}
@@ -76,7 +78,7 @@ func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 			if b.PlayerMoney() >= copper {
 				// One more save so subsequent AssertMoneyAtLeast sees CharDB.
 				b.Save(t)
-				if m2, err2 := CharacterMoney(b.CharDB, b.GUID); err2 == nil && m2 >= copper {
+				if m2, err2 := CharacterMoney(db, b.GUID); err2 == nil && m2 >= copper {
 					return
 				}
 			}
@@ -84,7 +86,7 @@ func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 		}
 		t.Logf("SetMoney attempt %d: CharDB money short of %d (retry)", attempt+1, copper)
 	}
-	got, err := CharacterMoney(b.CharDB, b.GUID)
+	got, err := CharacterMoney(db, b.GUID)
 	if err != nil {
 		Preconditionf(t, "SetMoney: CharacterMoney: %v", err)
 	}
@@ -122,12 +124,13 @@ func (b *ScenarioBot) WaitPlayerMoney(t *testing.T, minCopper uint32, timeout ti
 // Polls after save — single-shot SELECT races the worldserver flush.
 func (b *ScenarioBot) AssertMoneyAtLeast(t *testing.T, minCopper uint32) {
 	t.Helper()
+	db := b.charDB(t)
 	b.Save(t)
 	deadline := time.Now().Add(5 * time.Second)
 	var last uint32
 	var lastOK bool
 	for time.Now().Before(deadline) {
-		m, err := CharacterMoney(b.CharDB, b.GUID)
+		m, err := CharacterMoney(db, b.GUID)
 		if err != nil {
 			time.Sleep(150 * time.Millisecond)
 			continue
@@ -169,8 +172,9 @@ func (b *ScenarioBot) AssertInventoryAtLeast(t *testing.T, entry uint32, min int
 // InventoryCount returns sum of item stacks for entry after Save (CharDB).
 func (b *ScenarioBot) InventoryCount(t *testing.T, entry uint32) int {
 	t.Helper()
+	db := b.charDB(t)
 	b.Save(t)
-	n, err := CharacterInventoryCount(b.CharDB, b.GUID, entry)
+	n, err := CharacterInventoryCount(db, b.GUID, entry)
 	if err != nil {
 		HarnessFailf(t, "CharacterInventoryCount entry=%d: %v", entry, err)
 	}
@@ -180,7 +184,7 @@ func (b *ScenarioBot) InventoryCount(t *testing.T, entry uint32) int {
 // InventoryCountNoSave queries CharDB without forcing Save (online may be stale).
 func (b *ScenarioBot) InventoryCountNoSave(t *testing.T, entry uint32) int {
 	t.Helper()
-	n, err := CharacterInventoryCount(b.CharDB, b.GUID, entry)
+	n, err := CharacterInventoryCount(b.charDB(t), b.GUID, entry)
 	if err != nil {
 		HarnessFailf(t, "CharacterInventoryCount entry=%d: %v", entry, err)
 	}
