@@ -21,6 +21,8 @@ func TestExample_GMVisibilitySurvivesRelog(t *testing.T) {
 		Prefix: "ExRelog",
 		Level:  10,
 	})
+	// Oracle-only: no fixture facet covers characters.extra_flags.
+	e2eharness.RequireSQL(t, bot)
 
 	const playerExtraGMInvisible = uint16(0x0010)
 

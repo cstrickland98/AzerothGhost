@@ -119,6 +119,28 @@ func failStore(t *testing.T, store, what string, err error) {
 	}
 }
 
+// TagSQL is the suite meta tag of oracle-only tests: tests that read the
+// characters database directly (bot.CharDB) because no fixture facet covers
+// what they check. A run against a backend without SQL state filters them out
+// with E2E_SKIP_TAGS=sql. Such a test also calls RequireSQL.
+const TagSQL = "sql"
+
+// RequireSQL fails the test with Preconditionf ("oracle-only") unless the
+// bot's characters database is reachable as SQL (bot.CharDB is set, which
+// NewScenario does when the state store is SQL). It only checks the
+// configuration; a database that is down fails later with HarnessFailf.
+func RequireSQL(t *testing.T, b *ScenarioBot) {
+	t.Helper()
+	if b == nil || b.CharDB == nil {
+		kind := "none"
+		if b != nil {
+			kind = b.fixtureOf().Kind
+		}
+		Preconditionf(t, "oracle-only: this test reads the characters database (tag %q), but the fixture is %s; filter it with E2E_SKIP_TAGS=%s",
+			TagSQL, kind, TagSQL)
+	}
+}
+
 // accountsDB returns the pinged auth handle of fx.
 func accountsDB(ctx context.Context, fx *fixture.Fixture) (*sql.DB, error) {
 	c := sqlstore.StoreConn(fx.Accounts)

@@ -72,7 +72,7 @@ Legacy: `PadStormwindOutskirts` (= AbandonHouse) — prefer `PackagePad`
 
 **Aura:** self `ApplyAura` · `HasAura` · `AuraStacks` · `AssertAuraRemains` · `AssertAuraConsumed` · unit `WaitUnitAura` · `UnitHasAura` · `UnitAuraStacks` · package `AssertUnitAuraStable(t, bot.World, …)`
 
-**Quest/death/items/money:** `AddQuest` · `Save` · `QuestStatus` · `QuestStatusAfterSave` · `AssertQuestStatus` · `DieAndRepop` · `Die` · `WaitDead` · `ReleaseSpirit` · `ReclaimCorpse` · `WaitAlive` · `AddItem` · `EquipEntry` · **`VisibleItemEntry`** / **`WaitEquipped`** / **`WaitEquippedSlot`** / **`WaitUnitEquipped`** (`PLAYER_VISIBLE_ITEM_*`, not CharDB) · `SetSkill` · `PlayerMoney` · `WaitPlayerMoney` · `MoneyAfterSave` · `ModMoney` / `SetMoney` · **`AssertMoneyAtLeast`** / `AssertMoneyEqual` · `InventoryCount` · **`AssertInventoryAtLeast`** (CharDB after Save)
+**Quest/death/items/money:** `AddQuest` · `Save` · `QuestStatus` · `QuestStatusAfterSave` · `AssertQuestStatus` · `DieAndRepop` · `Die` · `WaitDead` · `ReleaseSpirit` · `ReclaimCorpse` · `WaitAlive` · `AddItem` · `EquipEntry` · **`VisibleItemEntry`** / **`WaitEquipped`** / **`WaitEquippedSlot`** / **`WaitUnitEquipped`** (`PLAYER_VISIBLE_ITEM_*`, not CharDB) · `SetSkill` · `PlayerMoney` · `WaitPlayerMoney` · `MoneyAfterSave` · `ModMoney` / `SetMoney` · **`AssertMoneyAtLeast`** / `AssertMoneyEqual` · `InventoryCount` · **`AssertInventoryAtLeast`** (`Fx.LoadCharacter` after Save)
 
 **Group (multi-bot):** `FormParty(t, leader, mates…)` / **`FormPartyAtPad(t, pad, leader, mates…)`** / `FormPartyWith` · `Invite` · `WaitGroupInvite` · `AcceptGroup` · `DeclineGroup` · `LeaveGroup` / `DisbandGroup` · `DisbandParty` · **`WaitGroupList`** · `WaitNotInGroup` · **`WaitIsGroupLeader`** · `InGroup` · `IsGroupLeader` · `GroupMembers` · `GroupState` · `SetLeader` · `Uninvite` · `SetLootMethod` (client `LootMethod*` constants). Prefer `WaitGroupList` / `WaitIsGroupLeader` over sleep loops after invite/accept/leader transfer.
 
@@ -206,7 +206,7 @@ After Relog / far tele: `bot.WaitInWorld(t, 0)` if you left the helper path; `Re
 3. `NewSolo` / `NewScenario`  
 4. Place → setup → `CombatReady` if fight → drive → assert  
 5. Severity-tagged fatals for core bugs  
-6. Protocol/cache first; DB after `Save`  
+6. Protocol/cache first; `Fx.LoadCharacter` after `Save`  
 7. Guild charter/bank: Session helpers (`LoginAllianceBots`, bank waiters)  
 
 ---

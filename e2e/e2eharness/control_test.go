@@ -106,6 +106,19 @@ func TestControlReadAndSpawnHelpers(t *testing.T) {
 	}
 }
 
+// TestRequireSQL: an SQL state store passes; with the control port the
+// scenario has no characters handle (RequireSQL would fail it as
+// oracle-only).
+func TestRequireSQL(t *testing.T) {
+	fakeStores(t)
+	_, _, charDB := openScenarioStores(t)
+	RequireSQL(t, &ScenarioBot{CharDB: charDB}) // must not fail
+	withControl(t)
+	if _, _, charDB := openScenarioStores(t); charDB != nil {
+		t.Fatal("control state store must not yield a characters handle")
+	}
+}
+
 // TestControlHandBuiltBot: a hand-built bot borrows its CharDB and uses the
 // control port for spawns.
 func TestControlHandBuiltBot(t *testing.T) {

@@ -100,7 +100,7 @@ func TestMyFeature_SomethingBlizzlike(t *testing.T) {
 
 	bot.TeleportPad(t, e2eharness.PadStormwindOutskirts)
 	// Setup with GM mode (default on) → CombatReady before real pulls.
-	// Drive protocol → assert packets / object cache / DB after Save.
+	// Drive protocol → assert packets / object cache / Fx.LoadCharacter after Save.
 	t.Logf("PASS MyFeature …")
 }
 ```
@@ -282,7 +282,7 @@ bot.AssertQuestStatus(t, questID, e2eharness.QuestStatusFailed)
 ```
 
 Quest status constants: `QuestStatusIncomplete` (3), `QuestStatusFailed` (5),
-`QuestStatusComplete` (1). DB asserts only after `.save`.
+`QuestStatusComplete` (1). Durable-state asserts (`Fx.LoadCharacter`) only after `.save`.
 
 Items: `AddItem`, `AddItemWait`, `EquipEntry`, `WaitEquipped` / `WaitEquippedSlot` / `VisibleItemEntry` (paper-doll via `PLAYER_VISIBLE_ITEM_*`), `SetSkill`, `GiveTotems`.
 
@@ -485,7 +485,7 @@ helpers for guild fixtures.
 4. `NewSolo` / `NewScenario` — not ad-hoc low-level login for simple cases  
 5. Place → setup → `CombatReady` if pull → drive → assert  
 6. Severity-tagged fatals when tracking core bugs  
-7. Protocol / object cache first; DB after `Save`  
+7. Protocol / object cache first; `Fx.LoadCharacter` after `Save`  
 
 ---
 

@@ -254,6 +254,12 @@ go test -tags=e2e ./e2e -run 'TestAC_25793|TestAC_25985|TestAC_27099' -count=1 -
 ## Notes
 
 - Prefer protocol (`SMSG_SPELL_GO`, `SMSG_AURA_UPDATE`, `SMSG_ITEM_PUSH_RESULT`) over
-  fixed sleeps. DB is for quest status after `.save`, or identity after item push.
+  fixed sleeps. Durable state is `Fx.LoadCharacter` after Save (quest status, money,
+  inventory); the guild charter identity comes from the object cache after the item push.
+- Oracle-only tests (they read `bot.CharDB` because no facet covers what they check) call
+  `e2eharness.RequireSQL(t, bot)` and carry the suite meta tag `sql` (`e2eharness.TagSQL`).
+  A run whose state store is not SQL filters them out with `E2E_SKIP_TAGS=sql`.
+- `e2e/fixture/conformance` checks that the configured backend (SQL or test-control port)
+  behaves as `e2e/fixture` documents: `go test -tags=e2e ./e2e/fixture/conformance -count=1 -v`.
 - Charter tests call `t.Parallel()`; bank tests share one leader session.
 - Do not run multiple e2e packages against one realm without isolation.

@@ -56,6 +56,29 @@ func WaitInWorld(t *testing.T, w *client.WorldClient, timeout time.Duration) {
 // (the ScenarioBot pointer itself is updated in place).
 func (b *ScenarioBot) Relog(t *testing.T) {
 	t.Helper()
+	b.Logout(t)
+	b.Login(t)
+}
+
+// Logout logs the character out (CMSG_LOGOUT_REQUEST, waits for the logout)
+// and closes the session. Login brings it back. Between the two, the
+// character is offline: offline-only fixture operations (ShiftLogoutTime,
+// PurgeAccount) can run.
+func (b *ScenarioBot) Logout(t *testing.T) {
+	t.Helper()
+	if b.World != nil {
+		_ = b.World.SendLogout()
+		if err := b.World.WaitForLogout(30 * time.Second); err != nil {
+			t.Logf("logout wait: %v (continuing with Close)", err)
+		}
+	}
+	b.Close()
+}
+
+// Login logs the bot back in on the same account and character after Logout
+// (see Relog for the rebinding rules) and waits until it is PhaseInWorld.
+func (b *ScenarioBot) Login(t *testing.T) {
+	t.Helper()
 	account := b.Ident.Account
 	// Use the character actually in-world. Ident.CharName is the *requested*
 	// create name and can differ when UniqueLetterNames had to skip CHAR_NAME_THREE_CONSECUTIVE.
@@ -71,14 +94,6 @@ func (b *ScenarioBot) Relog(t *testing.T) {
 		class = ClassWarrior
 	}
 	oldGUID := b.GUID
-
-	if b.World != nil {
-		_ = b.World.SendLogout()
-		if err := b.World.WaitForLogout(30 * time.Second); err != nil {
-			t.Logf("logout wait: %v (continuing with Close)", err)
-		}
-	}
-	b.Close()
 
 	idents := []BotIdent{{
 		Account:  account,
