@@ -11,46 +11,51 @@ import (
 	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
 )
 
-// --- money / inventory (protocol + CharDB) ---
+// --- money / inventory (protocol + durable state through Fx) ---
 
 // PlayerMoney returns live copper from PLAYER_FIELD_COINAGE (0 until first self update).
 func (b *ScenarioBot) PlayerMoney() uint32 {
 	return b.World.Money()
 }
 
-// MoneyAfterSave flushes character and returns characters.money for this bot.
-// Polls CharDB briefly — `.save` is async and a single immediate SELECT often races to 0.
+// savedMoney reads the durable money (Fx.State, FacetMoney). ok is false when
+// the character is not found; other store errors fail the test.
+func (b *ScenarioBot) savedMoney(t *testing.T) (money uint32, ok bool) {
+	t.Helper()
+	ch, err := b.loadCharacter(t, fixture.FacetMoney)
+	if err != nil {
+		return 0, false
+	}
+	return ch.Money, true
+}
+
+// MoneyAfterSave flushes the character and returns its durable money
+// (Fx.LoadCharacter, FacetMoney). Polls briefly: `.save` is async on
+// AzerothCore and a single immediate read often races to 0.
 func (b *ScenarioBot) MoneyAfterSave(t *testing.T) uint32 {
 	t.Helper()
-	db := b.charDB(t)
+	b.savedMoney(t) // fail fast on a missing or unreachable store, before the save
 	b.Save(t)
 	deadline := time.Now().Add(3 * time.Second)
-	var last uint32
-	var lastErr error
 	for time.Now().Before(deadline) {
-		m, err := CharacterMoney(db, b.GUID)
-		if err != nil {
-			lastErr = err
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-		last = m
 		// Any successful read after save is authoritative enough for callers that
-		// only need "current DB money"; AssertMoneyAtLeast re-saves/polls if short.
-		return m
+		// only need "current durable money"; AssertMoneyAtLeast re-saves/polls if short.
+		if m, ok := b.savedMoney(t); ok {
+			return m
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	if lastErr != nil {
-		HarnessFailf(t, "CharacterMoney: %v", lastErr)
-	}
-	return last
+	HarnessFailf(t, "MoneyAfterSave: character guid=%d not found", b.GUID)
+	return 0
 }
 
 // SetMoney sets absolute copper via GM `.modify money` relative to current DB/live value.
 // Prefer ModMoney for additive funding; this drains then adds to approximate `copper`.
-// Verifies CharDB (not only live coinage) — `.modify money` + `.save` can lag under thrash.
+// Verifies durable money (Fx.LoadCharacter, not only live coinage) — `.modify money` +
+// `.save` can lag under thrash.
 func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 	t.Helper()
-	db := b.charDB(t)
+	b.savedMoney(t) // fail fast on a missing or unreachable store
 	// modify money requires a selected player; keep GM mode so chat commands are reliable.
 	MustGM(t, b.World, ".gm on")
 	if guid := b.World.CharGUID(); guid != 0 {
@@ -70,27 +75,26 @@ func (b *ScenarioBot) SetMoney(t *testing.T, copper uint32) {
 		b.Save(t)
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
-			m, err := CharacterMoney(db, b.GUID)
-			if err == nil && m >= copper {
+			if m, ok := b.savedMoney(t); ok && m >= copper {
 				return
 			}
-			// Live field can lead CharDB — accept if live is already funded.
+			// Live field can lead durable state — accept if live is already funded.
 			if b.PlayerMoney() >= copper {
-				// One more save so subsequent AssertMoneyAtLeast sees CharDB.
+				// One more save so subsequent AssertMoneyAtLeast sees it durable.
 				b.Save(t)
-				if m2, err2 := CharacterMoney(db, b.GUID); err2 == nil && m2 >= copper {
+				if m2, ok := b.savedMoney(t); ok && m2 >= copper {
 					return
 				}
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		t.Logf("SetMoney attempt %d: CharDB money short of %d (retry)", attempt+1, copper)
+		t.Logf("SetMoney attempt %d: durable money short of %d (retry)", attempt+1, copper)
 	}
-	got, err := CharacterMoney(db, b.GUID)
-	if err != nil {
-		Preconditionf(t, "SetMoney: CharacterMoney: %v", err)
+	got, ok := b.savedMoney(t)
+	if !ok {
+		Preconditionf(t, "SetMoney: character guid=%d not found", b.GUID)
 	}
-	Preconditionf(t, "SetMoney: characters.money=%d want>=%d after retries", got, copper)
+	Preconditionf(t, "SetMoney: durable money=%d want>=%d after retries", got, copper)
 }
 
 // ModMoney is ScenarioBot wrapper for package ModMoney.
@@ -119,19 +123,19 @@ func (b *ScenarioBot) WaitPlayerMoney(t *testing.T, minCopper uint32, timeout ti
 	return last
 }
 
-// AssertMoneyAtLeast fatals if CharDB money after Save is below minCopper.
+// AssertMoneyAtLeast fatals if durable money (Fx.LoadCharacter) after Save is below minCopper.
 // Prefer this over live PlayerMoney() for durable economy asserts (trade/session).
-// Polls after save — single-shot SELECT races the worldserver flush.
+// Polls after save — a single-shot read races the worldserver flush.
 func (b *ScenarioBot) AssertMoneyAtLeast(t *testing.T, minCopper uint32) {
 	t.Helper()
-	db := b.charDB(t)
+	b.savedMoney(t) // fail fast on a missing or unreachable store
 	b.Save(t)
 	deadline := time.Now().Add(5 * time.Second)
 	var last uint32
 	var lastOK bool
 	for time.Now().Before(deadline) {
-		m, err := CharacterMoney(db, b.GUID)
-		if err != nil {
+		m, ok := b.savedMoney(t)
+		if !ok {
 			time.Sleep(150 * time.Millisecond)
 			continue
 		}
@@ -146,21 +150,21 @@ func (b *ScenarioBot) AssertMoneyAtLeast(t *testing.T, minCopper uint32) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	if !lastOK {
-		Preconditionf(t, "characters.money: no readable row for guid=%d want>=%d", b.GUID, minCopper)
+		Preconditionf(t, "durable money: character guid=%d not found, want>=%d", b.GUID, minCopper)
 	}
-	Preconditionf(t, "characters.money=%d want>=%d", last, minCopper)
+	Preconditionf(t, "durable money=%d want>=%d", last, minCopper)
 }
 
-// AssertMoneyEqual fatals if CharDB money after Save is not exactly copper.
+// AssertMoneyEqual fatals if durable money (Fx.LoadCharacter) after Save is not exactly copper.
 func (b *ScenarioBot) AssertMoneyEqual(t *testing.T, copper uint32) {
 	t.Helper()
 	got := b.MoneyAfterSave(t)
 	if got != copper {
-		Preconditionf(t, "characters.money=%d want=%d", got, copper)
+		Preconditionf(t, "durable money=%d want=%d", got, copper)
 	}
 }
 
-// AssertInventoryAtLeast fatals if CharDB stack count for entry is below min after Save.
+// AssertInventoryAtLeast fatals if the durable stack count for entry is below min after Save.
 func (b *ScenarioBot) AssertInventoryAtLeast(t *testing.T, entry uint32, min int) {
 	t.Helper()
 	got := b.InventoryCount(t, entry)
@@ -169,24 +173,32 @@ func (b *ScenarioBot) AssertInventoryAtLeast(t *testing.T, entry uint32, min int
 	}
 }
 
-// InventoryCount returns sum of item stacks for entry after Save (CharDB).
+// InventoryCount returns the sum of durable item stacks for entry after Save
+// (Fx.LoadCharacter, FacetInventory: own slots, bags, bank, keyring; not mail).
 func (b *ScenarioBot) InventoryCount(t *testing.T, entry uint32) int {
 	t.Helper()
-	db := b.charDB(t)
+	b.loadCharacter(t, fixture.FacetOnline) // fail fast on a missing or unreachable store
 	b.Save(t)
-	n, err := CharacterInventoryCount(db, b.GUID, entry)
-	if err != nil {
-		HarnessFailf(t, "CharacterInventoryCount entry=%d: %v", entry, err)
-	}
-	return n
+	return b.InventoryCountNoSave(t, entry)
 }
 
-// InventoryCountNoSave queries CharDB without forcing Save (online may be stale).
+// InventoryCountNoSave reads durable inventory without forcing Save (online
+// characters may be stale).
 func (b *ScenarioBot) InventoryCountNoSave(t *testing.T, entry uint32) int {
 	t.Helper()
-	n, err := CharacterInventoryCount(b.charDB(t), b.GUID, entry)
-	if err != nil {
-		HarnessFailf(t, "CharacterInventoryCount entry=%d: %v", entry, err)
+	return InventoryEntryCount(b.mustLoadCharacter(t, fixture.FacetInventory), entry)
+}
+
+// InventoryEntryCount sums the stack counts of entry in ch.Inventory.
+func InventoryEntryCount(ch *fixture.Character, entry uint32) int {
+	if ch == nil {
+		return 0
+	}
+	n := 0
+	for _, it := range ch.Inventory {
+		if it.Entry == entry {
+			n += int(it.Count)
+		}
 	}
 	return n
 }

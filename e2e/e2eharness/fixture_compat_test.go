@@ -1,6 +1,7 @@
 package e2eharness
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -58,9 +59,6 @@ func TestCompatWrappersNilDB(t *testing.T) {
 	if _, _, err := LatestCreatureSpawnNear(nil, 1, 0, 0, 0, 0); err == nil || err.Error() != "world db nil" {
 		t.Fatalf("LatestCreatureSpawnNear: %v", err)
 	}
-	if err := sqlDeleteCreatureSpawn(nil, 5); err != nil {
-		t.Fatalf("sqlDeleteCreatureSpawn: %v", err)
-	}
 }
 
 func TestCompatSpawnNearHelpers(t *testing.T) {
@@ -98,10 +96,14 @@ func TestCompatSpawnNearHelpers(t *testing.T) {
 	if ids, err := ListCreatureSpawnsNear(db, 0, 0, 0, 0, 0); err != nil || len(ids) != 0 {
 		t.Fatalf("entry 0 must match nothing: %v %v", ids, err)
 	}
-	if err := sqlDeleteCreatureSpawn(db, 0); err != nil { // no statement
+	// The spawn helpers delete through a Spawns store; a caller-owned world
+	// handle (bot.WorldDB) is wrapped as a borrowed SQL store.
+	b := &ScenarioBot{WorldDB: db, Fx: fixture.New("sql", nil, nil, nil)}
+	ctx := context.Background()
+	if err := b.spawnsStore().DeleteSpawn(ctx, fixture.Creature, 0); err != nil { // no statement
 		t.Fatal(err)
 	}
-	if err := sqlDeleteCreatureSpawn(db, 9); err != nil {
+	if err := b.spawnsStore().DeleteSpawn(ctx, fixture.Creature, 9); err != nil {
 		t.Fatal(err)
 	}
 	if n := s.Remaining(); n != 0 {

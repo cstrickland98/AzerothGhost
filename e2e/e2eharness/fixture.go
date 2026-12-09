@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/azerothcore/AzerothGhost/e2e/fixture"
 	"github.com/azerothcore/AzerothGhost/e2e/fixture/sqlstore"
@@ -142,74 +143,66 @@ func (b *ScenarioBot) fixtureOf() *fixture.Fixture {
 	return b.Fx
 }
 
-// stateDB returns the characters handle for the legacy read helpers:
-// b.CharDB, else the State store's handle. Errors wrap ErrNotConfigured.
-func (b *ScenarioBot) stateDB() (*sql.DB, error) {
-	if b == nil {
-		return nil, fixture.NotConfiguredError(fixture.StoreState)
-	}
-	if b.CharDB != nil {
-		return b.CharDB, nil
-	}
-	if db := lazyHandle(b.fixtureOf().State); db != nil {
-		return db, nil
-	}
-	return nil, fixture.NotConfiguredError(fixture.StoreState)
+// opTimeout bounds one fixture operation issued by a harness helper.
+var opTimeout = 15 * time.Second
+
+// opCtx returns a context for one fixture operation.
+func opCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), opTimeout)
 }
 
-// charDB is checkedStateDB that fails the test (HarnessFailf) instead of a
-// nil dereference or a slow poll against a missing database.
-func (b *ScenarioBot) charDB(t *testing.T) *sql.DB {
+// stateStore returns the State store the bot's helpers use. A characters
+// handle the caller assigned to b.CharDB (one that is not the fixture's own)
+// wins and is wrapped as a borrowed SQL store; otherwise it is the fixture's
+// State store. The fixture's SQL store checks its connection once per
+// scenario, so a missing database fails the first read, not a poll.
+func (b *ScenarioBot) stateStore() fixture.State {
+	if b == nil {
+		return fixture.NotConfigured(fixture.StoreState)
+	}
+	fx := b.fixtureOf()
+	if b.CharDB != nil && b.CharDB != lazyHandle(fx.State) {
+		return sqlstore.NewState(sqlstore.Borrow(b.CharDB))
+	}
+	return fx.StateStore()
+}
+
+// spawnsStore returns the Spawns store the bot's spawn helpers use: a world
+// handle the caller assigned to b.WorldDB wins (borrowed SQL store), else the
+// fixture's Spawns store, which lives as long as the scenario's test, never
+// just the subtest that first used it.
+func (b *ScenarioBot) spawnsStore() fixture.Spawns {
+	if b == nil {
+		return fixture.NotConfigured(fixture.StoreSpawns)
+	}
+	fx := b.fixtureOf()
+	if b.WorldDB != nil && b.WorldDB != lazyHandle(fx.Spawns) {
+		return sqlstore.NewSpawns(sqlstore.Borrow(b.WorldDB))
+	}
+	return fx.SpawnsStore()
+}
+
+// loadCharacter reads the durable facets f of the bot's character. Store
+// errors fail the test per the fixture error contract (failStore); the only
+// error returned wraps fixture.ErrNotFound, which the caller owns.
+func (b *ScenarioBot) loadCharacter(t *testing.T, f fixture.Facet) (*fixture.Character, error) {
 	t.Helper()
-	db, err := b.checkedStateDB(context.Background())
-	if err != nil {
-		failStore(t, fixture.StoreState, "characters db", err)
+	ctx, cancel := opCtx()
+	defer cancel()
+	ch, err := b.stateStore().LoadCharacter(ctx, fixture.GUID(b.GUID), f)
+	if err != nil && !errors.Is(err, fixture.ErrNotFound) {
+		failStore(t, fixture.StoreState, "load character", err)
 	}
-	return db
+	return ch, err
 }
 
-// checkedStateDB is stateDB plus one connection check when the handle is the
-// fixture's own lazy handle (memoised by the store, so one ping per
-// scenario). Caller-owned handles are not checked, as before. Errors wrap
-// ErrNotConfigured or ErrUnavailable.
-func (b *ScenarioBot) checkedStateDB(ctx context.Context) (*sql.DB, error) {
-	db, err := b.stateDB()
+// mustLoadCharacter is loadCharacter that also fails (HarnessFailf) when the
+// character is not found: a logged-in bot's character always exists.
+func (b *ScenarioBot) mustLoadCharacter(t *testing.T, f fixture.Facet) *fixture.Character {
+	t.Helper()
+	ch, err := b.loadCharacter(t, f)
 	if err != nil {
-		return nil, err
+		HarnessFailf(t, "load character guid=%d: %v", b.GUID, err)
 	}
-	if b.Fx != nil {
-		if c := sqlstore.StoreConn(b.Fx.State); c != nil && c.Handle() == db {
-			if _, err := c.DB(ctx); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return db, nil
-}
-
-// worldDB returns the world handle for spawn-id capture and cleanup:
-// b.WorldDB if set (by the caller or a previous call), else the Spawns
-// store's handle, connected once and owned by the fixture. The handle lives
-// as long as the fixture (the scenario's test), never just the calling
-// subtest. Errors wrap ErrNotConfigured or ErrUnavailable.
-func (b *ScenarioBot) worldDB(ctx context.Context) (*sql.DB, error) {
-	if b == nil {
-		return nil, fixture.NotConfiguredError(fixture.StoreSpawns)
-	}
-	if b.WorldDB != nil {
-		return b.WorldDB, nil
-	}
-	c := sqlstore.StoreConn(b.fixtureOf().Spawns)
-	if c == nil {
-		return nil, fixture.NotConfiguredError(fixture.StoreSpawns)
-	}
-	db, err := c.DB(ctx)
-	if err != nil {
-		if errors.Is(err, fixture.ErrNotConfigured) {
-			return nil, fixture.NotConfiguredError(fixture.StoreSpawns)
-		}
-		return nil, err
-	}
-	b.WorldDB = db
-	return db, nil
+	return ch
 }

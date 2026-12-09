@@ -310,6 +310,12 @@ const (
 	UpdateTypeNearObjects       uint8 = 5
 )
 
+// Item fields from AzerothCore UpdateFields.h:35-36 (OBJECT_END = 0x0006).
+const (
+	ItemFieldOwner     = 0x0006 // ITEM_FIELD_OWNER, 2 uint32s = GUID
+	ItemFieldContained = 0x0008 // ITEM_FIELD_CONTAINED, 2 uint32s = GUID
+)
+
 // Unit fields from AzerothCore UpdateFields.h (OBJECT_END = 0x0006)
 const (
 	ObjectFieldGUID        = 0x0000 // 2 uint32s
@@ -3328,6 +3334,25 @@ func (w *WorldClient) FindGameObjectByEntry(entry uint32, maxDist float32) uint6
 		}
 	}
 	return best
+}
+
+// ItemsByEntry returns clones of the tracked item and container objects whose
+// OBJECT_FIELD_ENTRY is entry. The server creates the player's own items for
+// the player only; they carry no position, so the distance prune keeps them.
+func (w *WorldClient) ItemsByEntry(entry uint32) []*WorldObject {
+	w.objectsMu.RLock()
+	var raw []*WorldObject
+	for _, obj := range w.objects {
+		if (obj.TypeID == ObjectTypeItem || obj.TypeID == ObjectTypeContainer) && obj.Entry == entry {
+			raw = append(raw, obj)
+		}
+	}
+	w.objectsMu.RUnlock()
+	out := make([]*WorldObject, len(raw))
+	for i, obj := range raw {
+		out[i] = obj.Clone()
+	}
+	return out
 }
 
 // ObjectTrackStats returns counts by TypeID plus how many objects carry HighGuid GameObject.

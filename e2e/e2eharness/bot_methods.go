@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/client"
+	"github.com/azerothcore/AzerothGhost/e2e/fixture"
 )
 
 // Ergonomic methods on ScenarioBot so authors rarely choose bot.World vs bot.Session.
@@ -564,28 +565,68 @@ func (b *ScenarioBot) LearnAll(t *testing.T) {
 	LearnAllMyClass(t, b.World)
 }
 
-// AddQuest adds a quest via GM and waits until character_queststatus is INCOMPLETE.
+// AddQuest adds a quest via GM and waits until its durable status
+// (Fx.LoadCharacter, FacetQuests) is INCOMPLETE.
 // Bare `.quest add` is async; under pad thrash a following Save can miss the row.
 func (b *ScenarioBot) AddQuest(t *testing.T, questID uint32) {
 	t.Helper()
-	db := b.charDB(t)
+	b.QuestStatus(t, questID) // fail fast on a missing or unreachable store
 	MustGM(t, b.World, ".gm on")
 	AddQuest(t, b.World, questID)
 	// Flush then poll — worldserver applies chat commands on the next tick.
 	SaveCharacter(t, b.World)
-	WaitQuestStatus(t, db, b.GUID, questID, QuestStatusIncomplete, 10*time.Second)
+	timeout := 10 * time.Second
+	deadline := time.Now().Add(timeout)
+	var last uint8
+	var lastOK bool
+	for time.Now().Before(deadline) {
+		st, ok := b.QuestStatus(t, questID)
+		last, lastOK = st, ok
+		if ok && st == QuestStatusIncomplete {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !lastOK {
+		t.Fatalf("quest %d: not in the saved quest log of guid=%d within %s", questID, b.GUID, timeout)
+	}
+	t.Fatalf("quest %d status=%d want=%d within %s", questID, last, QuestStatusIncomplete, timeout)
 }
 
-// AssertQuestStatus saves and asserts character_queststatus.
+// AssertQuestStatus saves and asserts the durable quest status.
 func (b *ScenarioBot) AssertQuestStatus(t *testing.T, questID uint32, want uint8) {
 	t.Helper()
-	AssertQuestStatusEqual(t, b.charDB(t), b.Session, questID, want)
+	b.QuestStatus(t, questID) // fail fast on a missing or unreachable store
+	SaveCharacter(t, b.World)
+	// Extra poll — .save is not always instant on all cores.
+	deadline := time.Now().Add(5 * time.Second)
+	var last uint8
+	var lastOK bool
+	for time.Now().Before(deadline) {
+		st, ok := b.QuestStatus(t, questID)
+		last, lastOK = st, ok
+		if ok && st == want {
+			t.Logf("quest %d status=%d (want %d) OK", questID, st, want)
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if !lastOK {
+		t.Fatalf("quest %d: not in the saved quest log after save (guid=%d) — want status=%d", questID, b.GUID, want)
+	}
+	t.Fatalf("quest %d status=%d want=%d (guid=%d)", questID, last, want, b.GUID)
 }
 
-// QuestStatus returns current DB quest status (call Save first for online chars).
+// QuestStatus returns the durable quest status (Fx.LoadCharacter, FacetQuests;
+// call Save first for online chars). ok is false when the quest is not in the
+// saved quest log (a quest that is only rewarded is not in the log).
 func (b *ScenarioBot) QuestStatus(t *testing.T, questID uint32) (status uint8, ok bool) {
 	t.Helper()
-	return MustQuestStatus(t, b.charDB(t), b.GUID, questID)
+	q := b.mustLoadCharacter(t, fixture.FacetQuests).Quests[questID]
+	if !q.InLog {
+		return 0, false
+	}
+	return q.Status, true
 }
 
 // Save forces a character DB flush.

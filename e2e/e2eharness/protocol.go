@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/azerothcore/AzerothGhost/client"
-	"github.com/azerothcore/AzerothGhost/e2e/fixture"
 )
 
 // objectEntryFromGUID extracts the 24-bit entry field from a map-specific
@@ -162,22 +161,34 @@ func findTrackedGameObject(w *client.WorldClient, entry uint32) uint64 {
 // CharterBuyResult is the protocol outcome of CMSG_PETITION_BUY.
 type CharterBuyResult struct {
 	PetitionItemGUID uint64
-	PetitionID       uint32 // DB petition_id when available; SMSG may use item low
+	PetitionID       uint32 // petition id from SMSG_PETITION_SHOW_SIGNATURES
 	ItemLow          uint32
 	ItemPush         *client.ItemPushResult
 	ShowEmpty        *client.PetitionShowSignatures
 }
+
+// charterIdentityTimeout bounds the wait for the charter item object.
+const charterIdentityTimeout = 10 * time.Second
 
 // BuyGuildCharter teleports to the SW tabard designer and sends CMSG_PETITION_BUY.
 // Primary success is protocol:
 //  1. SMSG_ITEM_PUSH_RESULT with entry=Guild Charter (5863) — required (hard fail if missing)
 //  2. SMSG_PETITION_SHOW_SIGNATURES empty after CMSG_PETITION_SHOW_SIGNATURES
 //
-// The petition item ObjectGuid is not present in ITEM_PUSH; charDB is used only *after*
-// a successful push to resolve petitionguid/item low for subsequent petition opcodes
-// (identity). DB alone is never treated as buy success. No SeedGuildCharter.
+// The petition item ObjectGuid is not present in ITEM_PUSH. It comes from the
+// client's object cache: the server creates the new charter item for its
+// owner, and the item that was not there before the buy, with entry 5863 and
+// ITEM_FIELD_OWNER = the buyer, is the petition. The petition id comes from
+// SMSG_PETITION_SHOW_SIGNATURES. No database is read. No SeedGuildCharter.
+//
+// Not verified against a live server yet; if the item object does not show
+// up, the planned fallback is a Petitions facet of Fx.LoadCharacter (owner,
+// name, item GUID, petition id).
+//
+// charDB is ignored; it stays for source compatibility.
 func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName string) CharterBuyResult {
 	t.Helper()
+	_ = charDB
 	w := sess.World
 	ownerGUID := sess.GUID
 
@@ -199,6 +210,11 @@ func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName stri
 	// petition DB row alone is not enough.
 	sess.ArmAllWaiters()
 	sess.DrainItemPushes()
+	// Charter items the owner already has: the new one is the one not in here.
+	before := map[uint64]bool{}
+	for _, it := range w.ItemsByEntry(ItemGuildCharter) {
+		before[it.GUID] = true
+	}
 	if err := w.SendPetitionBuy(npcGUID, guildName); err != nil {
 		t.Fatalf("SendPetitionBuy: %v", err)
 	}
@@ -212,15 +228,18 @@ func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName stri
 	t.Logf("item push OK: entry=%d bag=%d slot=%d count=%d invCount=%d",
 		push.Entry, push.BagSlot, push.ItemSlot, push.Count, push.InventoryCount)
 
-	// Identity only after push — ITEM_PUSH has no item ObjectGuid.
-	itemLow, petitionID := resolvePetitionIdentity(t, charDB, ownerGUID, guildName, 10*time.Second)
-	if itemLow == 0 {
-		t.Fatalf("charter buy: item push OK but petition identity missing (owner=%d name=%s)", ownerGUID, guildName)
+	// Identity only after push — ITEM_PUSH has no item ObjectGuid. The item's
+	// create block can arrive before or after the push, so poll the cache.
+	petitionGUID := waitNewCharterItem(w, ownerGUID, before, charterIdentityTimeout)
+	if petitionGUID == 0 {
+		t.Fatalf("charter buy: item push OK but no new charter item (entry=%d owner=0x%X) in the object cache within %s (name=%s)",
+			ItemGuildCharter, ownerGUID, charterIdentityTimeout, guildName)
 	}
-	petitionGUID := ItemGUID(itemLow)
-	t.Logf("petition identity itemLow=%d petition_id=%d guid=0x%X", itemLow, petitionID, petitionGUID)
+	itemLow := uint32(petitionGUID)
+	t.Logf("petition item from object cache guid=0x%X itemLow=%d", petitionGUID, itemLow)
 
-	// Protocol confirm: show signatures with empty list (fresh charter).
+	// Protocol confirm: show signatures with empty list (fresh charter); it
+	// also carries the petition id.
 	sess.ArmAllWaiters()
 	if err := w.SendPetitionShowSignatures(petitionGUID); err != nil {
 		t.Fatalf("show signatures after buy: %v", err)
@@ -229,9 +248,9 @@ func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName stri
 	if err != nil {
 		t.Fatalf("wait show signatures after buy: %v", err)
 	}
-	if show.PetitionID != itemLow && show.PetitionID != petitionID && petitionID != 0 {
-		t.Logf("WARNING: show petitionID=%d (itemLow=%d petition_id=%d) — accepting if signatures parse",
-			show.PetitionID, itemLow, petitionID)
+	petitionID := show.PetitionID
+	if show.PetitionGUID != 0 && show.PetitionGUID != petitionGUID {
+		t.Logf("WARNING: show petitionGUID=0x%X, asked for 0x%X", show.PetitionGUID, petitionGUID)
 	}
 	if len(show.SignatoryGUIDs) != 0 {
 		t.Fatalf("fresh charter should have 0 signatures, got %v", show.SignatoryGUIDs)
@@ -250,37 +269,34 @@ func BuyGuildCharter(t *testing.T, sess *Session, charDB *sql.DB, guildName stri
 	}
 }
 
-// resolvePetitionIdentity polls charDB for petitionguid/petition_id after a live buy.
-// This is identity resolution only (ITEM_PUSH has no item ObjectGuid).
-func resolvePetitionIdentity(t *testing.T, charDB *sql.DB, ownerGUID uint64, guildName string, timeout time.Duration) (itemLow, petitionID uint32) {
-	t.Helper()
-	if charDB == nil {
-		failStore(t, fixture.StoreState, "petition identity", fixture.NotConfiguredError(fixture.StoreState))
-	}
-	itemLow, petitionID = tryResolvePetitionIdentity(charDB, ownerGUID, guildName, timeout)
-	if itemLow == 0 {
-		t.Fatalf("petition identity not found after buy (owner=%d name=%s)", ownerGUID, guildName)
-	}
-	return itemLow, petitionID
-}
-
-// tryResolvePetitionIdentity is a non-fatal poll for petition identity.
-func tryResolvePetitionIdentity(charDB *sql.DB, ownerGUID uint64, guildName string, timeout time.Duration) (itemLow, petitionID uint32) {
-	if charDB == nil {
-		return 0, 0
-	}
+// waitNewCharterItem polls the object cache for the charter item the buy
+// created (see newOwnedItem) and returns its ObjectGuid, or 0 on timeout.
+func waitNewCharterItem(w *client.WorldClient, ownerGUID uint64, before map[uint64]bool, timeout time.Duration) uint64 {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		err := charDB.QueryRow(
-			`SELECT petitionguid, IFNULL(petition_id,0) FROM petition WHERE ownerguid=? AND type=9 AND name=? LIMIT 1`,
-			ownerGUID, guildName,
-		).Scan(&itemLow, &petitionID)
-		if err == nil && itemLow != 0 {
-			return itemLow, petitionID
+	for {
+		if g := newOwnedItem(w.ItemsByEntry(ItemGuildCharter), ownerGUID, before); g != 0 {
+			return g
+		}
+		if !time.Now().Before(deadline) {
+			return 0
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return 0, 0
+}
+
+// newOwnedItem returns the GUID of an item in items that is not in before and
+// whose ITEM_FIELD_OWNER is owner (the highest GUID if several), else 0.
+func newOwnedItem(items []*client.WorldObject, owner uint64, before map[uint64]bool) uint64 {
+	var best uint64
+	for _, it := range items {
+		if before[it.GUID] || it.GUIDField(client.ItemFieldOwner) != owner {
+			continue
+		}
+		if it.GUID > best {
+			best = it.GUID
+		}
+	}
+	return best
 }
 
 // BuyGuildCharterWorld is a thin wrapper for callers that only have WorldClient.

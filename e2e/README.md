@@ -81,10 +81,13 @@ go test -tags=e2e ./e2e/local -run 'TestGuild' -count=1 -v -timeout 20m
 world handles connect on first use, and are closed when the scenario's test ends.
 To switch a store off, set its DSN variable to the empty string: an unset
 variable keeps the default. A helper that needs a store that is off fails with
-`HarnessFailf` and does not panic. The spawn helpers are the exception: they
-still degrade. They log, return no spawn id, and clean up only through the live
-GM commands. The store interfaces are in `e2e/fixture`, and the SQL backend is in
-`e2e/fixture/sqlstore`.
+`HarnessFailf` and does not panic; that includes the spawn helpers (`Spawn*`,
+`Despawn*`, `CaptureCreatureSpawnID`), which read and delete spawn records
+through `ScenarioBot.Fx`. A new spawn's id is found by set difference
+(`SnapshotSpawns` before the GM command, `CaptureNewSpawn` after it). The
+guild charter's petition item comes from the client's object cache, not from
+the database. The store interfaces are in `e2e/fixture`, and the SQL backend is
+in `e2e/fixture/sqlstore`.
 
 ## Layout
 

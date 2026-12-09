@@ -94,17 +94,38 @@ func LoginAllianceBotsNoCleanup(t *testing.T, idents []BotIdent) []*Session {
 	return loginBots(t, normalized, false)
 }
 
-// CleanupSessionsGuildState clears guild/petition leftovers for every session.
-// A nil charDB (state store not configured) fails the test with HarnessFailf.
+// CleanupSessionsGuildState clears guild/petition leftovers for every session
+// through the State store over charDB (State.ClearGuildState). A nil charDB
+// (state store not configured) fails the test with HarnessFailf.
+//
+// Deprecated: takes a *sql.DB; use ClearGuildState with the scenario's Fixture.
 func CleanupSessionsGuildState(t *testing.T, charDB *sql.DB, sessions []*Session) {
 	t.Helper()
-	if charDB == nil {
-		failStore(t, fixture.StoreState, "guild cleanup", fixture.NotConfiguredError(fixture.StoreState))
+	var st fixture.State = fixture.NotConfigured(fixture.StoreState)
+	if charDB != nil {
+		st = sqlstore.NewState(sqlstore.Borrow(charDB))
 	}
+	clearGuildState(t, st, sessions)
+}
+
+// ClearGuildState leaves every session's character in no guild, leading no
+// guild, owning no petition and having signed none (Fx.State.ClearGuildState).
+// Store errors fail the test (failStore). On AzerothCore's SQL backend this
+// deletes rows under a running server: use it only on characters the test
+// created.
+func ClearGuildState(t *testing.T, fx *fixture.Fixture, sessions []*Session) {
+	t.Helper()
+	clearGuildState(t, fx.StateStore(), sessions)
+}
+
+func clearGuildState(t *testing.T, st fixture.State, sessions []*Session) {
+	t.Helper()
 	for _, s := range sessions {
-		CleanupGuildForLeader(charDB, s.GUID)
-		if err := CleanupPlayer(charDB, s.GUID); err != nil {
-			t.Fatalf("cleanup %s guid=%d: %v", s.Name, s.GUID, err)
+		ctx, cancel := opCtx()
+		err := st.ClearGuildState(ctx, fixture.GUID(s.GUID))
+		cancel()
+		if err != nil {
+			failStore(t, fixture.StoreState, fmt.Sprintf("clear guild state of %s guid=%d", s.Name, s.GUID), err)
 		}
 	}
 }
@@ -140,12 +161,12 @@ func OpenTestDBs(t *testing.T) (authDB, charDB *sql.DB) {
 // SetupGuildLeaderKeepAlive + explicit Close of returned sessions.
 func SetupGuildLeader(t *testing.T, accountPrefix string) (leader *Session, setup GuildSetup, charDB *sql.DB) {
 	t.Helper()
-	authDB, charDB := OpenTestDBs(t)
+	fx, authDB, charDB := openScenarioStores(t)
 	n := 1 + MinPetitionSigns
 	idents := MakeBotIdents(accountPrefix, n)
 	EnsureBotAccounts(t, authDB, idents)
 	sessions := LoginAllianceBots(t, idents)
-	CleanupSessionsGuildState(t, charDB, sessions)
+	ClearGuildState(t, fx, sessions)
 	guildName := UniqueGuildName(accountPrefix)
 	setup = CreateGuildViaCharter(t, sessions[0], sessions[1:], charDB, guildName, MinPetitionSigns)
 	// Bank tests only need the leader online; free signer world connections early.
