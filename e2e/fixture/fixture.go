@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"time"
 )
 
@@ -241,10 +242,15 @@ func New(kind string, a Accounts, s State, sp Spawns) *Fixture {
 	return f
 }
 
+// addCloser registers c once. Closers whose dynamic type is not comparable
+// (func values, structs holding slices) cannot be deduplicated and are always
+// added.
 func (f *Fixture) addCloser(c io.Closer) {
-	for _, have := range f.closers {
-		if have == c {
-			return
+	if reflect.TypeOf(c).Comparable() {
+		for _, have := range f.closers {
+			if reflect.TypeOf(have) == reflect.TypeOf(c) && have == c {
+				return
+			}
 		}
 	}
 	f.closers = append(f.closers, c)

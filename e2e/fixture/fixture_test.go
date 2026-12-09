@@ -127,6 +127,17 @@ func TestCloseOnceAndOrder(t *testing.T) {
 	}
 }
 
+func TestOnCloseUncomparableClosers(t *testing.T) {
+	n := 0
+	f := New("sql", nil, nil, nil)
+	f.OnClose(closerFunc(func() error { n++; return nil }))
+	f.OnClose(closerFunc(func() error { n++; return nil })) // must not panic
+	f.OnClose(nil)
+	if err := f.Close(); err != nil || n != 2 {
+		t.Fatalf("closed %d, err %v", n, err)
+	}
+}
+
 type closerFunc func() error
 
 func (c closerFunc) Close() error { return c() }

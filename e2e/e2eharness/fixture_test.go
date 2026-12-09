@@ -194,3 +194,42 @@ func TestHandBuiltBotGetsFallbackFixture(t *testing.T) {
 		t.Fatalf("nil bot: %v", err)
 	}
 }
+
+// TestUnreachableCharactersFailsFast: with the default DSN but no characters
+// database, the read helpers fail on the first use (ErrUnavailable), not
+// after their save-and-poll loops.
+func TestUnreachableCharactersFailsFast(t *testing.T) {
+	_, chars, _ := fakeStores(t)
+	chars.PingErr = errors.New("Error 1049: Unknown database 'acore_characters'")
+	fx, _, charDB := openScenarioStores(t)
+	b := &ScenarioBot{CharDB: charDB, Fx: fx}
+	if _, err := b.checkedStateDB(context.Background()); !errors.Is(err, fixture.ErrUnavailable) {
+		t.Fatalf("got %v", err)
+	}
+	chars.PingErr = nil // remembered for the scenario: still unavailable
+	if _, err := b.checkedStateDB(context.Background()); !errors.Is(err, fixture.ErrUnavailable) {
+		t.Fatalf("second: %v", err)
+	}
+
+	// Reachable: one connection check, then the same handle.
+	_, chars2, _ := fakeStores(t)
+	fx2, _, charDB2 := openScenarioStores(t)
+	b2 := &ScenarioBot{CharDB: charDB2, Fx: fx2}
+	for i := 0; i < 3; i++ {
+		if db, err := b2.checkedStateDB(context.Background()); err != nil || db != charDB2 {
+			t.Fatalf("reachable: %v %v", db, err)
+		}
+	}
+	if chars2.Opens() != 1 {
+		t.Fatalf("opens=%d, want one memoised check", chars2.Opens())
+	}
+
+	// A caller-owned handle is not pinged.
+	own, ownDB := fakesql.Open()
+	defer ownDB.Close()
+	own.PingErr = errors.New("would fail")
+	b3 := &ScenarioBot{CharDB: ownDB, Fx: fx2}
+	if db, err := b3.checkedStateDB(context.Background()); err != nil || db != ownDB {
+		t.Fatalf("caller-owned: %v %v", db, err)
+	}
+}

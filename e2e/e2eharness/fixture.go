@@ -157,15 +157,34 @@ func (b *ScenarioBot) stateDB() (*sql.DB, error) {
 	return nil, fixture.NotConfiguredError(fixture.StoreState)
 }
 
-// charDB is stateDB that fails the test (HarnessFailf) when the state store
-// is not configured, instead of a nil dereference.
+// charDB is checkedStateDB that fails the test (HarnessFailf) instead of a
+// nil dereference or a slow poll against a missing database.
 func (b *ScenarioBot) charDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := b.stateDB()
+	db, err := b.checkedStateDB(context.Background())
 	if err != nil {
 		failStore(t, fixture.StoreState, "characters db", err)
 	}
 	return db
+}
+
+// checkedStateDB is stateDB plus one connection check when the handle is the
+// fixture's own lazy handle (memoised by the store, so one ping per
+// scenario). Caller-owned handles are not checked, as before. Errors wrap
+// ErrNotConfigured or ErrUnavailable.
+func (b *ScenarioBot) checkedStateDB(ctx context.Context) (*sql.DB, error) {
+	db, err := b.stateDB()
+	if err != nil {
+		return nil, err
+	}
+	if b.Fx != nil {
+		if c := sqlstore.StoreConn(b.Fx.State); c != nil && c.Handle() == db {
+			if _, err := c.DB(ctx); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return db, nil
 }
 
 // worldDB returns the world handle for spawn-id capture and cleanup:
