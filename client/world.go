@@ -1028,6 +1028,12 @@ type WorldClient struct {
 	OnPacket func(opcode uint16, data []byte)
 	// OnPacketSend is invoked for every outbound world opcode (after build, before write).
 	OnPacketSend func(opcode uint16, data []byte)
+
+	// OnPacketWrite observes plaintext outbound packets in socket write order.
+	// Set before Connect. Unlike OnPacketSend, this runs under sendMu and
+	// must not call back into the client, block on client work or mutate data.
+	// Copy any retained bytes. A failed write is still an observed attempt.
+	OnPacketWrite func(opcode uint16, data []byte)
 	// OnSpellCastResult reports SPELL_GO (success) or SPELL_FAILURE / CAST_FAILED.
 	// failReason is 0 on success; otherwise the server reason byte when available.
 	OnSpellCastResult func(spellID uint32, success bool, failReason uint8)
@@ -1485,6 +1491,9 @@ func (w *WorldClient) sendPacketUnencrypted(opcode uint16, data []byte) error {
 	w.sendMu.Lock()
 	defer w.sendMu.Unlock()
 
+	if w.OnPacketWrite != nil {
+		w.OnPacketWrite(opcode, data)
+	}
 	_, err := w.conn.Write(append(header, data...))
 	return err
 }
@@ -1511,6 +1520,9 @@ func (w *WorldClient) sendPacket(opcode uint16, data []byte) error {
 	}
 
 	packet := append(header, data...)
+	if w.OnPacketWrite != nil {
+		w.OnPacketWrite(opcode, data)
+	}
 	_, err := w.conn.Write(packet)
 	return err
 }
